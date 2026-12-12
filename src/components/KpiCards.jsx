@@ -1,49 +1,42 @@
-import {
-  ArrowDownRight,
-  ArrowUpRight,
-  MousePointerClick,
-  Target,
-  TrendingUp,
-  Wallet,
-} from 'lucide-react';
-import { formatCurrency, formatNumber } from '../utils/formatters';
+import { MousePointerClick, Target, TrendingUp, Wallet } from 'lucide-react';
+
+function formatMoney(value) {
+  const num = Number(value ?? 0);
+  return `$${num.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatPercentValue(value) {
+  const num = Number(value ?? 0);
+  return `${num.toFixed(2)}%`;
+}
 
 const cardConfig = [
   {
     key: 'totalSpend',
     label: 'Total Spend',
     icon: Wallet,
-    format: (value) => formatCurrency(value, 'USD'),
-    change: '+8% vs last week',
-    trend: 'up',
-    tone: 'neutral',
+    format: formatMoney,
   },
   {
     key: 'totalRevenue',
     label: 'Total Revenue',
     icon: TrendingUp,
-    format: (value) => formatCurrency(value, 'USD'),
-    change: '+12% vs last week',
-    trend: 'up',
-    tone: 'positive',
+    format: formatMoney,
   },
   {
     key: 'roi',
     label: 'ROI',
     icon: Target,
-    format: (value) => `${formatNumber(value)}%`,
-    change: '+5% vs last week',
-    trend: 'up',
-    tone: 'positive',
+    format: formatPercentValue,
   },
   {
-    key: 'avgCtr',
+    key: 'ctr',
     label: 'Avg CTR',
     icon: MousePointerClick,
-    format: (value) => `${value}%`,
-    change: '-0.4% vs last week',
-    trend: 'down',
-    tone: 'negative',
+    format: formatPercentValue,
   },
 ];
 
@@ -52,9 +45,7 @@ export default function KpiCards({ kpis }) {
     <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {cardConfig.map((card, index) => {
         const Icon = card.icon;
-        const TrendIcon = card.trend === 'up' ? ArrowUpRight : ArrowDownRight;
-        const value = kpis?.[card.key];
-        const trendColor = card.tone === 'negative' ? 'text-error' : 'text-success';
+        const value = kpis?.[card.key] ?? 0;
 
         return (
           <article
@@ -73,10 +64,6 @@ export default function KpiCards({ kpis }) {
             </p>
             <p className="mt-2 text-[32px] font-bold leading-none tracking-tight text-text">
               {card.format(value)}
-            </p>
-            <p className={`mt-3 inline-flex items-center gap-1.5 text-sm font-medium ${trendColor}`}>
-              <TrendIcon size={16} />
-              <span>{card.change}</span>
             </p>
           </article>
         );

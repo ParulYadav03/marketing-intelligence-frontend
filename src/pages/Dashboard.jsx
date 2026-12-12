@@ -31,13 +31,64 @@ const STEP_COPY = {
 };
 
 function normalizeInsights(payload) {
-  const src = payload?.insights ?? payload?.data ?? payload ?? {};
+  const src = payload?.insights ?? payload ?? {};
+  const raw = src?.kpis ?? src ?? {};
+
+  const kpis = {
+    totalSpend: raw.total_spend ?? raw.totalSpend ?? 0,
+    totalRevenue: raw.total_revenue ?? raw.totalRevenue ?? 0,
+    roi: raw.roi ?? 0,
+    ctr: raw.ctr ?? raw.avg_ctr ?? raw.avgCTR ?? raw.avgCtr ?? 0,
+    cpc: raw.cpc ?? raw.avg_cpc ?? 0,
+    conversions: raw.total_conversions ?? raw.conversions ?? 0,
+    clicks: raw.total_clicks ?? raw.clicks ?? 0,
+    impressions: raw.total_impressions ?? raw.impressions ?? 0,
+    costPerConversion: raw.cost_per_conversion ?? raw.costPerConversion ?? 0,
+  };
+
+  const channelSource =
+    src.channel_breakdown ??
+    src.channelBreakdown ??
+    src.channelData ??
+    src.channel_data ??
+    src.channels ??
+    [];
+
+  const channelData = Array.isArray(channelSource)
+    ? channelSource.map((item) => ({
+        channel: item.channel ?? item.name ?? 'Unknown',
+        spend: Number(item.spend ?? item.total_spend ?? 0),
+        revenue: Number(item.revenue ?? item.total_revenue ?? 0),
+        conversions: Number(item.conversions ?? item.total_conversions ?? 0),
+        roi: Number(item.roi ?? 0),
+        clicks: Number(item.clicks ?? item.total_clicks ?? 0),
+      }))
+    : [];
+
+  const trendSource = src.weeklyTrend ?? src.weekly_trend ?? src.trend ?? src.daily_trend ?? [];
+  const weeklyTrend = Array.isArray(trendSource)
+    ? trendSource.map((item) => ({
+        date: item.date ?? item.day ?? item.label ?? '',
+        spend: Number(item.spend ?? item.total_spend ?? 0),
+        revenue: Number(item.revenue ?? item.total_revenue ?? 0),
+      }))
+    : [];
+
+  const derivedBest =
+    channelData.length > 0
+      ? [...channelData].sort((a, b) => b.revenue - a.revenue)[0]?.channel
+      : null;
+  const derivedWorst =
+    channelData.length > 0
+      ? [...channelData].sort((a, b) => a.revenue - b.revenue)[0]?.channel
+      : null;
+
   return {
-    kpis: src.kpis ?? src.kpi ?? mockInsights.kpis,
-    channelData: src.channelData ?? src.channel_data ?? src.channels ?? mockInsights.channelData,
-    weeklyTrend: src.weeklyTrend ?? src.weekly_trend ?? src.trend ?? mockInsights.weeklyTrend,
-    bestChannel: src.bestChannel ?? src.best_channel ?? mockInsights.bestChannel,
-    worstChannel: src.worstChannel ?? src.worst_channel ?? mockInsights.worstChannel,
+    kpis,
+    channelData: channelData.length > 0 ? channelData : mockInsights.channelData,
+    weeklyTrend: weeklyTrend.length > 0 ? weeklyTrend : mockInsights.weeklyTrend,
+    bestChannel: src.bestChannel ?? src.best_channel ?? derivedBest ?? mockInsights.bestChannel,
+    worstChannel: src.worstChannel ?? src.worst_channel ?? derivedWorst ?? mockInsights.worstChannel,
   };
 }
 
