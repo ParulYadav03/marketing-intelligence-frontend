@@ -8,7 +8,8 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { applyRecommendation, getAppliedRecommendations } from '../services/api';
 
 const filters = ['All', 'High', 'Medium', 'Low'];
 
@@ -25,6 +26,30 @@ function priorityStyles(priority) {
   return 'bg-gray-100 text-gray-600 border-gray-200';
 }
 
+const USER_ID = 'demo-user';
+const APPLIED_CACHE_KEY = 'appliedRecommendations:demo-user';
+
+function normalizeAppliedIds(payload) {
+  const raw =
+    payload?.applied_ids ??
+    payload?.appliedIds ??
+    payload?.ids ??
+    payload?.data ??
+    payload?.items ??
+    payload;
+
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => {
+        if (typeof item === 'string' || typeof item === 'number') return String(item);
+        return String(item?.recommendation_id ?? item?.id ?? item?.rec_id ?? '');
+      })
+      .filter(Boolean);
+  }
+
+  return [];
+}
+
 export default function RecommendationsSection({
   recommendations,
   summary,
@@ -32,7 +57,38 @@ export default function RecommendationsSection({
   onBack,
 }) {
   const [activeFilter, setActiveFilter] = useState('All');
-  const [appliedIds, setAppliedIds] = useState([]);
+  const [appliedIds, setAppliedIds] = useState(() => {
+    try {
+      const cached = localStorage.getItem(APPLIED_CACHE_KEY);
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [applyError, setApplyError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadApplied = async () => {
+      try {
+        const response = await getAppliedRecommendations(USER_ID);
+        const ids = normalizeAppliedIds(response);
+        if (!cancelled) {
+          setAppliedIds(ids);
+          localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(ids));
+        }
+      } catch (error) {
+        console.warn('Using cached applied recommendations:', error);
+        // Keep localStorage cache as backup if DB fetch fails.
+      }
+    };
+
+    loadApplied();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const filtered = useMemo(() => {
     if (activeFilter === 'All') return recommendations;
@@ -43,8 +99,29 @@ export default function RecommendationsSection({
     summary?.high_count ?? recommendations.filter((item) => item.priority === 'High').length;
   const estimatedImpact = summary?.estimated_impact ?? '+0% Revenue';
 
-  const handleApply = (id) => {
-    setAppliedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  const handleApply = async (rec) => {
+    const recId = String(rec.id ?? rec.recommendation_id ?? rec.title);
+    if (appliedIds.includes(recId)) return;
+
+    setApplyError('');
+    const nextIds = [...appliedIds, recId];
+    setAppliedIds(nextIds);
+    localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(nextIds));
+
+    try {
+      await applyRecommendation(
+        {
+          ...rec,
+          recommendation_id: recId,
+          status: 'applied',
+        },
+        USER_ID,
+      );
+    } catch (error) {
+      console.error('Apply failed:', error);
+      setApplyError(error.message || 'Failed to save applied recommendation.');
+      // Keep local optimistic/cache state; DB is source of truth on next load.
+    }
   };
 
   return (
@@ -91,10 +168,17 @@ export default function RecommendationsSection({
         })}
       </div>
 
+      {applyError && (
+        <div className="rounded-xl border border-error/20 bg-error/5 px-4 py-3 text-sm text-error">
+          {applyError}
+        </div>
+      )}
+
       <div className="space-y-4">
         {filtered.map((item, index) => {
           const ChannelIcon = channelIcons[item.channel] || Megaphone;
-          const isApplied = appliedIds.includes(item.id);
+          const recId = String(item.id ?? item.recommendation_id ?? item.title);
+          const isApplied = appliedIds.includes(recId);
 
           return (
             <article
@@ -150,7 +234,8 @@ export default function RecommendationsSection({
 
                   <button
                     type="button"
-                    onClick={() => handleApply(item.id)}
+                    onClick={() => handleApply(item)}
+                    disabled={isApplied}
                     className={[
                       'inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-all duration-150',
                       isApplied

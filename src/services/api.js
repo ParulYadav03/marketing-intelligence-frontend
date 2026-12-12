@@ -83,6 +83,36 @@ export async function getRecommendations(insights, data = null) {
   }
 }
 
+export async function getAppliedRecommendations(userId = 'demo-user') {
+  try {
+    const response = await client.get('/api/recommendations/applied', {
+      params: { user_id: userId },
+    });
+    console.log('Applied recommendations response:', response.data);
+    return response.data;
+  } catch (error) {
+    console.error('Applied recommendations error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to fetch applied recommendations.'));
+  }
+}
+
+export async function applyRecommendation(recommendation, userId = 'demo-user') {
+  try {
+    const payload = {
+      ...recommendation,
+      user_id: userId,
+    };
+    const response = await client.post('/api/recommendations/apply', JSON.stringify(payload), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+    console.log('Apply recommendation response:', response.data);
+    return response.data;
+  } catch (error) {
+    console.error('Apply recommendation error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to apply recommendation.'));
+  }
+}
+
 export async function getSampleInsights() {
   try {
     const response = await client.get('/api/analyze/sample');
