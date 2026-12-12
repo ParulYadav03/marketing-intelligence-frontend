@@ -18,6 +18,16 @@ import { mockInsights, mockRecommendations } from '../utils/mockData';
 const USER_ID = 'demo-user';
 const ANALYSIS_CACHE_KEY = `lastAnalysis:${USER_ID}`;
 
+function readCachedAnalysis() {
+  try {
+    const cached = localStorage.getItem(ANALYSIS_CACHE_KEY);
+    return cached ? JSON.parse(cached) : null;
+  } catch (error) {
+    console.warn('Could not read the saved analysis cache:', error);
+    return null;
+  }
+}
+
 const STEP_COPY = {
   1: {
     kicker: 'Step 1 of 3 - Let’s start by uploading your file',
@@ -138,14 +148,23 @@ function PreviewUpload() {
 export default function Dashboard({ previewStep = null }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [currentStep, setCurrentStep] = useState(1);
-  const [selectedFile, setSelectedFile] = useState(null);
+  const [cachedAnalysis] = useState(readCachedAnalysis);
+  const initialAnalysis = cachedAnalysis?.analysis ?? cachedAnalysis;
+  const hasCachedAnalysis = Boolean(initialAnalysis?.kpis);
+  const [currentStep, setCurrentStep] = useState(() => (hasCachedAnalysis ? 2 : 1));
+  const [selectedFile, setSelectedFile] = useState(() =>
+    hasCachedAnalysis
+      ? { name: cachedAnalysis?.file_name || 'Saved analysis', size: 0 }
+      : null,
+  );
   const [uploadError, setUploadError] = useState('');
-  const [hasAnalyzed, setHasAnalyzed] = useState(false);
+  const [hasAnalyzed, setHasAnalyzed] = useState(hasCachedAnalysis);
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
-  const [insights, setInsights] = useState(null);
-  const [analysisRaw, setAnalysisRaw] = useState(null);
+  const [insights, setInsights] = useState(() =>
+    hasCachedAnalysis ? normalizeInsights(initialAnalysis) : null,
+  );
+  const [analysisRaw, setAnalysisRaw] = useState(hasCachedAnalysis ? initialAnalysis : null);
   const [recommendations, setRecommendations] = useState([]);
   const [recommendationsSummary, setRecommendationsSummary] = useState(null);
   const [previewRecommendations, setPreviewRecommendations] = useState(null);
@@ -179,13 +198,7 @@ export default function Dashboard({ previewStep = null }) {
     };
 
     const restore = async () => {
-      let cachedAnalysis = null;
-      try {
-        const cached = localStorage.getItem(ANALYSIS_CACHE_KEY);
-        cachedAnalysis = cached ? JSON.parse(cached) : null;
-      } catch (error) {
-        console.warn('Could not read the saved analysis cache:', error);
-      }
+      console.log('[restore] localStorage:', !!cachedAnalysis);
 
       if (
         restoreAnalysis(
@@ -198,6 +211,7 @@ export default function Dashboard({ previewStep = null }) {
 
       try {
         const response = await getLatestAnalysis(USER_ID);
+        console.log('[restore] localStorage:', !!cachedAnalysis, '[restore] DB:', response);
         const saved = response?.analysis;
         if (cancelled || !saved) return;
 
@@ -221,7 +235,7 @@ export default function Dashboard({ previewStep = null }) {
     return () => {
       cancelled = true;
     };
-  }, [previewStep]);
+  }, [cachedAnalysis, previewStep]);
 
   useEffect(() => {
     if (previewStep !== 3) return;
@@ -318,7 +332,6 @@ export default function Dashboard({ previewStep = null }) {
       setCurrentStep(2);
 
       localStorage.setItem('lastInsights', JSON.stringify(analysisResult)); // full object
-      localStorage.setItem('lastAnalysis', JSON.stringify(analysisResult));
       localStorage.setItem(
         ANALYSIS_CACHE_KEY,
         JSON.stringify({ file_name: selectedFile.name, analysis: analysisResult }),
@@ -361,7 +374,6 @@ export default function Dashboard({ previewStep = null }) {
       }
 
       localStorage.setItem('lastInsights', JSON.stringify(sampleResult)); // full object
-      localStorage.setItem('lastAnalysis', JSON.stringify(sampleResult));
       localStorage.setItem(
         ANALYSIS_CACHE_KEY,
         JSON.stringify({ file_name: selectedFile?.name || 'sample-data.csv', analysis: sampleResult }),
@@ -422,7 +434,6 @@ export default function Dashboard({ previewStep = null }) {
 
   const handleStartOver = () => {
     localStorage.removeItem(ANALYSIS_CACHE_KEY);
-    localStorage.removeItem('lastAnalysis');
     localStorage.removeItem('lastInsights');
     setSelectedFile(null);
     setUploadError('');
