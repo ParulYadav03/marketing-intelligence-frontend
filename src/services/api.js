@@ -6,7 +6,6 @@ const client = axios.create({
   baseURL: API_BASE,
   headers: {
     Accept: 'application/json',
-    'Content-Type': 'application/json',
   },
 });
 
@@ -25,14 +24,27 @@ export async function uploadCSV(file) {
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await client.post('/api/upload', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    const response = await client.post('/api/upload', formData);
     console.log('Upload response:', response.data);
     return response.data;
   } catch (error) {
     console.error('Upload error:', error?.response?.data || error);
     throw new Error(getErrorMessage(error, 'Failed to upload CSV file.'));
+  }
+}
+
+export async function analyzeFile(file) {
+  try {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    console.log('Analyze file request:', { name: file?.name, size: file?.size });
+    const response = await client.post('/api/analyze', formData);
+    console.log('Analyze file response:', response.data);
+    return response.data;
+  } catch (error) {
+    console.error('Analyze file error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to analyze file.'));
   }
 }
 
