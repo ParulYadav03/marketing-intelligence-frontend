@@ -47,12 +47,21 @@ function normalizeRecommendations(payload) {
   return mockRecommendations;
 }
 
-function normalizeUploadData(payload) {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.data)) return payload.data;
-  if (Array.isArray(payload?.rows)) return payload.rows;
-  if (Array.isArray(payload?.records)) return payload.records;
-  return payload?.data ?? payload?.rows ?? payload?.records ?? payload;
+function extractUploadedData(uploadResponse) {
+  if (Array.isArray(uploadResponse)) return uploadResponse;
+  if (Array.isArray(uploadResponse?.data)) return uploadResponse.data;
+  if (Array.isArray(uploadResponse?.rows)) return uploadResponse.rows;
+  if (Array.isArray(uploadResponse?.records)) return uploadResponse.records;
+  if (uploadResponse?.data && typeof uploadResponse.data === 'object') return uploadResponse.data;
+  if (uploadResponse?.rows && typeof uploadResponse.rows === 'object') return uploadResponse.rows;
+  return uploadResponse;
+}
+
+function hasUsableData(data) {
+  if (data === null || data === undefined) return false;
+  if (Array.isArray(data)) return data.length > 0;
+  if (typeof data === 'object') return Object.keys(data).length > 0;
+  return false;
 }
 
 function PreviewUpload() {
@@ -87,6 +96,7 @@ export default function Dashboard({ previewStep = null }) {
   const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState(1);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [uploadedData, setUploadedData] = useState(null);
   const [uploadError, setUploadError] = useState('');
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -110,6 +120,7 @@ export default function Dashboard({ previewStep = null }) {
   const handleFileSelect = (file) => {
     setUploadError('');
     setSelectedFile(file);
+    setUploadedData(null);
     setHasAnalyzed(false);
     setInsights(null);
     setRecommendations([]);
@@ -117,6 +128,7 @@ export default function Dashboard({ previewStep = null }) {
 
   const handleClearFile = () => {
     setSelectedFile(null);
+    setUploadedData(null);
     setUploadError('');
     setHasAnalyzed(false);
     setInsights(null);
@@ -124,33 +136,47 @@ export default function Dashboard({ previewStep = null }) {
     setCurrentStep(1);
   };
 
-  const runRealAnalysis = async (file) => {
-    const uploadResult = await uploadCSV(file);
-    const parsedData = normalizeUploadData(uploadResult);
-    const analysisResult = await analyzeData(parsedData);
-    const normalizedInsights = normalizeInsights(analysisResult);
-    const recommendationsResult = await getRecommendations(
-      analysisResult?.insights ?? analysisResult ?? normalizedInsights,
-    );
-    const normalizedRecommendations = normalizeRecommendations(recommendationsResult);
-
-    setInsights(normalizedInsights);
-    setRecommendations(normalizedRecommendations);
-    setHasAnalyzed(true);
-    setCurrentStep(2);
-  };
-
   const handleAnalyze = async () => {
     if (!selectedFile) {
-      setUploadError('Please select a CSV file before continuing.');
+      setUploadError('Please upload CSV first');
       return;
     }
 
     setUploadError('');
     setLoading(true);
     try {
-      await runRealAnalysis(selectedFile);
+      // Step 1: upload CSV
+      const uploadResponse = await uploadCSV(selectedFile);
+      console.log('Upload response (dashboard):', uploadResponse);
+
+      const extractedData = extractUploadedData(uploadResponse);
+      console.log('Extracted uploaded data:', extractedData);
+      setUploadedData(extractedData);
+
+      if (!hasUsableData(extractedData)) {
+        throw new Error('Upload succeeded but no data was returned. Please check the CSV file.');
+      }
+
+      // Step 2: analyze
+      const analysisResult = await analyzeData(extractedData);
+      console.log('Analysis result:', analysisResult);
+
+      const normalizedInsights = normalizeInsights(analysisResult);
+      setInsights(normalizedInsights);
+
+      // Step 3: recommendations
+      const recommendationsResult = await getRecommendations(
+        analysisResult?.insights ?? analysisResult ?? normalizedInsights,
+      );
+      console.log('Recommendations result:', recommendationsResult);
+
+      const normalizedRecommendations = normalizeRecommendations(recommendationsResult);
+      setRecommendations(normalizedRecommendations);
+
+      setHasAnalyzed(true);
+      setCurrentStep(2);
     } catch (error) {
+      console.error('Analyze flow error:', error);
       setUploadError(error.message || 'Something went wrong while analyzing your data.');
     } finally {
       setLoading(false);
@@ -162,14 +188,17 @@ export default function Dashboard({ previewStep = null }) {
     setLoading(true);
     try {
       const sampleResult = await getSampleInsights();
+      console.log('Sample insights result:', sampleResult);
       const normalizedInsights = normalizeInsights(sampleResult);
+
       let normalizedRecommendations = mockRecommendations;
       try {
         const recommendationsResult = await getRecommendations(
           sampleResult?.insights ?? sampleResult ?? normalizedInsights,
         );
         normalizedRecommendations = normalizeRecommendations(recommendationsResult);
-      } catch {
+      } catch (recError) {
+        console.warn('Sample recommendations fallback to mock:', recError);
         normalizedRecommendations = mockRecommendations;
       }
 
@@ -181,6 +210,7 @@ export default function Dashboard({ previewStep = null }) {
         setSelectedFile({ name: 'sample-data.csv', size: 0 });
       }
     } catch (error) {
+      console.error('Sample data error:', error);
       setUploadError(error.message || 'Failed to load sample insights.');
     } finally {
       setLoading(false);
@@ -196,6 +226,7 @@ export default function Dashboard({ previewStep = null }) {
 
   const handleStartOver = () => {
     setSelectedFile(null);
+    setUploadedData(null);
     setUploadError('');
     setHasAnalyzed(false);
     setInsights(null);
