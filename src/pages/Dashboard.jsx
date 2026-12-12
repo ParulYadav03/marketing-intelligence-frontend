@@ -6,6 +6,7 @@ import KpiCards from '../components/KpiCards';
 import RecommendationsSection from '../components/RecommendationsSection';
 import StepIndicator from '../components/StepIndicator';
 import UploadSection from '../components/UploadSection';
+import { analyzeData, getRecommendations, getSampleInsights, uploadCSV } from '../services/api';
 import { mockInsights, mockRecommendations } from '../utils/mockData';
 
 const STEP_COPY = {
@@ -28,6 +29,31 @@ const STEP_COPY = {
       'Actionable recommendations will appear here after insights are available.',
   },
 };
+
+function normalizeInsights(payload) {
+  const src = payload?.insights ?? payload?.data ?? payload ?? {};
+  return {
+    kpis: src.kpis ?? src.kpi ?? mockInsights.kpis,
+    channelData: src.channelData ?? src.channel_data ?? src.channels ?? mockInsights.channelData,
+    weeklyTrend: src.weeklyTrend ?? src.weekly_trend ?? src.trend ?? mockInsights.weeklyTrend,
+    bestChannel: src.bestChannel ?? src.best_channel ?? mockInsights.bestChannel,
+    worstChannel: src.worstChannel ?? src.worst_channel ?? mockInsights.worstChannel,
+  };
+}
+
+function normalizeRecommendations(payload) {
+  const list = payload?.recommendations ?? payload?.data ?? payload;
+  if (Array.isArray(list) && list.length > 0) return list;
+  return mockRecommendations;
+}
+
+function normalizeUploadData(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload?.data)) return payload.data;
+  if (Array.isArray(payload?.rows)) return payload.rows;
+  if (Array.isArray(payload?.records)) return payload.records;
+  return payload?.data ?? payload?.rows ?? payload?.records ?? payload;
+}
 
 function PreviewUpload() {
   const [selectedFile, setSelectedFile] = useState(null);
@@ -63,6 +89,9 @@ export default function Dashboard({ previewStep = null }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadError, setUploadError] = useState('');
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [insights, setInsights] = useState(null);
+  const [recommendations, setRecommendations] = useState([]);
 
   const isPreview = previewStep !== null;
   const activeStep = isPreview ? previewStep : currentStep;
@@ -75,39 +104,93 @@ export default function Dashboard({ previewStep = null }) {
     return done;
   }, [isPreview, selectedFile, hasAnalyzed]);
 
-  const canGoToInsights = Boolean(selectedFile);
-  const canGoToRecommendations = hasAnalyzed;
+  const canGoToInsights = Boolean(selectedFile) && hasAnalyzed;
+  const canGoToRecommendations = hasAnalyzed && recommendations.length > 0;
 
   const handleFileSelect = (file) => {
     setUploadError('');
     setSelectedFile(file);
     setHasAnalyzed(false);
+    setInsights(null);
+    setRecommendations([]);
   };
 
   const handleClearFile = () => {
     setSelectedFile(null);
     setUploadError('');
     setHasAnalyzed(false);
+    setInsights(null);
+    setRecommendations([]);
     setCurrentStep(1);
   };
 
-  const handleAnalyze = () => {
+  const runRealAnalysis = async (file) => {
+    const uploadResult = await uploadCSV(file);
+    const parsedData = normalizeUploadData(uploadResult);
+    const analysisResult = await analyzeData(parsedData);
+    const normalizedInsights = normalizeInsights(analysisResult);
+    const recommendationsResult = await getRecommendations(
+      analysisResult?.insights ?? analysisResult ?? normalizedInsights,
+    );
+    const normalizedRecommendations = normalizeRecommendations(recommendationsResult);
+
+    setInsights(normalizedInsights);
+    setRecommendations(normalizedRecommendations);
+    setHasAnalyzed(true);
+    setCurrentStep(2);
+  };
+
+  const handleAnalyze = async () => {
     if (!selectedFile) {
       setUploadError('Please select a CSV file before continuing.');
       return;
     }
+
     setUploadError('');
-    setHasAnalyzed(true);
-    setCurrentStep(2);
+    setLoading(true);
+    try {
+      await runRealAnalysis(selectedFile);
+    } catch (error) {
+      setUploadError(error.message || 'Something went wrong while analyzing your data.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUseSampleData = async () => {
+    setUploadError('');
+    setLoading(true);
+    try {
+      const sampleResult = await getSampleInsights();
+      const normalizedInsights = normalizeInsights(sampleResult);
+      let normalizedRecommendations = mockRecommendations;
+      try {
+        const recommendationsResult = await getRecommendations(
+          sampleResult?.insights ?? sampleResult ?? normalizedInsights,
+        );
+        normalizedRecommendations = normalizeRecommendations(recommendationsResult);
+      } catch {
+        normalizedRecommendations = mockRecommendations;
+      }
+
+      setInsights(normalizedInsights);
+      setRecommendations(normalizedRecommendations);
+      setHasAnalyzed(true);
+      setCurrentStep(2);
+      if (!selectedFile) {
+        setSelectedFile({ name: 'sample-data.csv', size: 0 });
+      }
+    } catch (error) {
+      setUploadError(error.message || 'Failed to load sample insights.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleStepChange = (stepId) => {
     if (isPreview) return;
     if (stepId === 1) setCurrentStep(1);
-    if (stepId === 2 && canGoToInsights) {
-      setHasAnalyzed(true);
-      setCurrentStep(2);
-    }
+    if (stepId === 2 && canGoToInsights) setCurrentStep(2);
     if (stepId === 3 && canGoToRecommendations) setCurrentStep(3);
   };
 
@@ -115,6 +198,9 @@ export default function Dashboard({ previewStep = null }) {
     setSelectedFile(null);
     setUploadError('');
     setHasAnalyzed(false);
+    setInsights(null);
+    setRecommendations([]);
+    setLoading(false);
     setCurrentStep(1);
     if (isPreview) navigate('/upload');
   };
@@ -128,6 +214,8 @@ export default function Dashboard({ previewStep = null }) {
   };
 
   const step = STEP_COPY[activeStep] || STEP_COPY[1];
+  const displayInsights = insights || mockInsights;
+  const displayRecommendations = recommendations.length > 0 ? recommendations : mockRecommendations;
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-8">
@@ -153,7 +241,7 @@ export default function Dashboard({ previewStep = null }) {
         </p>
       </section>
 
-      {/* Preview routes: render single screen directly */}
+      {/* Preview routes: render single screen directly with mock data */}
       {previewStep === 1 && <PreviewUpload />}
 
       {previewStep === 2 && (
@@ -188,7 +276,7 @@ export default function Dashboard({ previewStep = null }) {
         </div>
       )}
 
-      {/* Default "/" guided flow (unchanged behavior) */}
+      {/* Default "/" guided flow */}
       {!isPreview && currentStep === 1 && (
         <div className="fade-in">
           <UploadSection
@@ -198,26 +286,26 @@ export default function Dashboard({ previewStep = null }) {
             onClear={handleClearFile}
             onAnalyze={handleAnalyze}
             onError={setUploadError}
+            loading={loading}
+            onUseSampleData={handleUseSampleData}
           />
 
           <div className="mx-auto mt-6 flex w-full max-w-[600px] items-center justify-between gap-4 border-t border-border pt-5">
             <p className="text-sm text-muted">
-              {selectedFile
-                ? 'File is ready. You can continue to insights.'
-                : 'Upload a file to unlock the next step.'}
+              {loading
+                ? 'Analyzing your data. This may take a moment...'
+                : selectedFile
+                  ? 'File is ready. You can continue to insights.'
+                  : 'Upload a file to unlock the next step.'}
             </p>
             <button
               type="button"
-              onClick={() => {
-                if (!selectedFile) return;
-                setHasAnalyzed(true);
-                setCurrentStep(2);
-              }}
-              disabled={!selectedFile}
+              onClick={handleAnalyze}
+              disabled={!selectedFile || loading}
               className="inline-flex items-center gap-2 text-sm font-semibold text-primary transition-colors disabled:cursor-not-allowed disabled:text-muted"
             >
-              Next: See your performance insights
-              <ArrowRight size={16} />
+              {loading ? 'Analyzing...' : 'Next: See your performance insights'}
+              {!loading && <ArrowRight size={16} />}
             </button>
           </div>
         </div>
@@ -225,7 +313,7 @@ export default function Dashboard({ previewStep = null }) {
 
       {!isPreview && currentStep === 2 && (
         <div className="fade-in space-y-6">
-          {!selectedFile ? (
+          {!hasAnalyzed ? (
             <div className="card mx-auto flex w-full max-w-xl flex-col items-center gap-4 p-10 text-center">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                 <Sparkles size={28} />
@@ -246,7 +334,7 @@ export default function Dashboard({ previewStep = null }) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="rounded-xl border border-border bg-white px-4 py-2 text-sm text-muted">
                   Showing insights for{' '}
-                  <span className="font-semibold text-text">{selectedFile.name}</span>
+                  <span className="font-semibold text-text">{selectedFile?.name || 'Sample data'}</span>
                 </div>
                 <button type="button" className="btn-secondary" onClick={() => setCurrentStep(1)}>
                   <ArrowLeft size={18} />
@@ -254,12 +342,12 @@ export default function Dashboard({ previewStep = null }) {
                 </button>
               </div>
 
-              <KpiCards kpis={mockInsights.kpis} />
+              <KpiCards kpis={displayInsights.kpis} />
               <ChartsSection
-                channelData={mockInsights.channelData}
-                weeklyTrend={mockInsights.weeklyTrend}
-                bestChannel={mockInsights.bestChannel}
-                worstChannel={mockInsights.worstChannel}
+                channelData={displayInsights.channelData}
+                weeklyTrend={displayInsights.weeklyTrend}
+                bestChannel={displayInsights.bestChannel}
+                worstChannel={displayInsights.worstChannel}
               />
 
               <div className="flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
@@ -269,10 +357,7 @@ export default function Dashboard({ previewStep = null }) {
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => {
-                    setHasAnalyzed(true);
-                    setCurrentStep(3);
-                  }}
+                  onClick={() => setCurrentStep(3)}
                 >
                   Next: See AI Recommendations
                   <ArrowRight size={18} />
@@ -296,7 +381,7 @@ export default function Dashboard({ previewStep = null }) {
             </button>
           </div>
           <RecommendationsSection
-            recommendations={mockRecommendations}
+            recommendations={displayRecommendations}
             onStartOver={handleStartOver}
             onBack={handleBackToInsights}
           />

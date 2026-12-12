@@ -45,6 +45,8 @@ export default function UploadSection({
   onClear,
   onAnalyze,
   onError,
+  loading = false,
+  onUseSampleData,
 }) {
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef(null);
@@ -194,17 +196,37 @@ export default function UploadSection({
         )}
 
         {error && (
-          <div className="mt-5">
+          <div className="mt-5 space-y-3">
             <ErrorBanner message={error} />
+            {onUseSampleData && (
+              <button
+                type="button"
+                className="btn-secondary w-full"
+                onClick={onUseSampleData}
+                disabled={loading}
+              >
+                Use Sample Data
+              </button>
+            )}
           </div>
         )}
 
         <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-          <button type="button" className="btn-primary w-full sm:flex-1" onClick={onAnalyze}>
-            Analyze with AI
-            <ArrowRight size={18} />
+          <button
+            type="button"
+            className="btn-primary w-full sm:flex-1"
+            onClick={onAnalyze}
+            disabled={loading}
+          >
+            {loading ? 'Analyzing...' : 'Analyze with AI'}
+            {!loading && <ArrowRight size={18} />}
           </button>
-          <button type="button" className="btn-secondary w-full sm:flex-1" onClick={downloadSampleCsv}>
+          <button
+            type="button"
+            className="btn-secondary w-full sm:flex-1"
+            onClick={downloadSampleCsv}
+            disabled={loading}
+          >
             <Download size={18} />
             Download Sample CSV
           </button>
