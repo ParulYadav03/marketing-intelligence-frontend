@@ -1,13 +1,4 @@
-import {
-  Briefcase,
-  Check,
-  Lightbulb,
-  Mail,
-  Megaphone,
-  RotateCcw,
-  Search,
-  Sparkles,
-} from 'lucide-react';
+import { Briefcase, Check, Lightbulb, Mail, Megaphone, RotateCcw, Search, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { applyRecommendation, getAppliedRecommendations } from '../services/api';
 
@@ -66,6 +57,7 @@ export default function RecommendationsSection({
     }
   });
   const [applyError, setApplyError] = useState('');
+  const [applyingIds, setApplyingIds] = useState([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,7 +66,7 @@ export default function RecommendationsSection({
       try {
         const response = await getAppliedRecommendations(USER_ID);
         const ids = normalizeAppliedIds(response);
-        if (!cancelled) {
+        if (!cancelled && response?.configured) {
           setAppliedIds(ids);
           localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(ids));
         }
@@ -95,21 +87,24 @@ export default function RecommendationsSection({
     return recommendations.filter((item) => item.priority === activeFilter);
   }, [activeFilter, recommendations]);
 
-  const highCount =
-    summary?.high_count ?? recommendations.filter((item) => item.priority === 'High').length;
-  const estimatedImpact = summary?.estimated_impact ?? '+0% Revenue';
+  const highCount = summary?.high_count ?? 0;
+  const estimatedImpact = summary?.estimated_impact ?? 'Not available';
+
+  const cacheApplied = (recId) => {
+    const nextIds = [...new Set([...appliedIds, recId])];
+    setAppliedIds(nextIds);
+    localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(nextIds));
+  };
 
   const handleApply = async (rec) => {
     const recId = String(rec.id ?? rec.recommendation_id ?? rec.title);
-    if (appliedIds.includes(recId)) return;
+    if (appliedIds.includes(recId) || applyingIds.includes(recId)) return;
 
     setApplyError('');
-    const nextIds = [...appliedIds, recId];
-    setAppliedIds(nextIds);
-    localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(nextIds));
+    setApplyingIds((ids) => [...ids, recId]);
 
     try {
-      await applyRecommendation(
+      const response = await applyRecommendation(
         {
           ...rec,
           recommendation_id: recId,
@@ -117,10 +112,23 @@ export default function RecommendationsSection({
         },
         USER_ID,
       );
+      if (response?.saved) {
+        cacheApplied(recId);
+      } else {
+        cacheApplied(recId);
+        setApplyError(
+          response?.error ||
+            (response?.configured
+              ? 'Saved locally; could not sync with Supabase.'
+              : 'Saved locally; Supabase is not configured.'),
+        );
+      }
     } catch (error) {
       console.error('Apply failed:', error);
-      setApplyError(error.message || 'Failed to save applied recommendation.');
-      // Keep local optimistic/cache state; DB is source of truth on next load.
+      cacheApplied(recId);
+      setApplyError(`Saved locally; ${error.message || 'could not sync with Supabase.'}`);
+    } finally {
+      setApplyingIds((ids) => ids.filter((id) => id !== recId));
     }
   };
 
@@ -235,7 +243,7 @@ export default function RecommendationsSection({
                   <button
                     type="button"
                     onClick={() => handleApply(item)}
-                    disabled={isApplied}
+                    disabled={isApplied || applyingIds.includes(recId)}
                     className={[
                       'inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-all duration-150',
                       isApplied
@@ -244,7 +252,7 @@ export default function RecommendationsSection({
                     ].join(' ')}
                   >
                     {isApplied ? <Check size={16} /> : null}
-                    {isApplied ? 'Applied ✓' : 'Apply'}
+                    {isApplied ? 'Applied ✓' : applyingIds.includes(recId) ? 'Applying...' : 'Apply'}
                   </button>
                 </div>
               </div>
@@ -259,7 +267,7 @@ export default function RecommendationsSection({
         </button>
         <button type="button" className="btn-primary w-full sm:w-auto" onClick={onStartOver}>
           <RotateCcw size={18} />
-          Start Over
+          New Upload / Clear
         </button>
       </div>
     </div>

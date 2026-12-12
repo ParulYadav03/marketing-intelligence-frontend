@@ -6,8 +6,17 @@ import KpiCards from '../components/KpiCards';
 import RecommendationsSection from '../components/RecommendationsSection';
 import StepIndicator from '../components/StepIndicator';
 import UploadSection from '../components/UploadSection';
-import { analyzeFile, getRecommendations, getSampleInsights } from '../services/api';
+import {
+  analyzeFile,
+  getLatestAnalysis,
+  getRecommendations,
+  getSampleInsights,
+  saveAnalysis,
+} from '../services/api';
 import { mockInsights, mockRecommendations } from '../utils/mockData';
+
+const USER_ID = 'demo-user';
+const ANALYSIS_CACHE_KEY = `lastAnalysis:${USER_ID}`;
 
 const STEP_COPY = {
   1: {
@@ -156,6 +165,65 @@ export default function Dashboard({ previewStep = null }) {
   }, [location.state]);
 
   useEffect(() => {
+    if (previewStep !== null) return undefined;
+    let cancelled = false;
+
+    const restoreAnalysis = (analysis, fileName) => {
+      if (!analysis || typeof analysis !== 'object' || !analysis.kpis) return false;
+      setAnalysisRaw(analysis);
+      setInsights(normalizeInsights(analysis));
+      setSelectedFile({ name: fileName || 'Saved analysis', size: 0 });
+      setHasAnalyzed(true);
+      setCurrentStep(2);
+      return true;
+    };
+
+    const restore = async () => {
+      let cachedAnalysis = null;
+      try {
+        const cached = localStorage.getItem(ANALYSIS_CACHE_KEY);
+        cachedAnalysis = cached ? JSON.parse(cached) : null;
+      } catch (error) {
+        console.warn('Could not read the saved analysis cache:', error);
+      }
+
+      if (
+        restoreAnalysis(
+          cachedAnalysis?.analysis ?? cachedAnalysis,
+          cachedAnalysis?.file_name,
+        )
+      ) {
+        return;
+      }
+
+      try {
+        const response = await getLatestAnalysis(USER_ID);
+        const saved = response?.analysis;
+        if (cancelled || !saved) return;
+
+        const analysis = {
+          success: true,
+          kpis: saved.kpis ?? {},
+          channel_breakdown: saved.channel_breakdown ?? [],
+          ...(saved.insights && typeof saved.insights === 'object' ? saved.insights : {}),
+        };
+        restoreAnalysis(analysis, saved.file_name);
+        localStorage.setItem(
+          ANALYSIS_CACHE_KEY,
+          JSON.stringify({ file_name: saved.file_name, analysis }),
+        );
+      } catch (error) {
+        console.warn('Could not restore the latest analysis from Supabase:', error);
+      }
+    };
+
+    void restore();
+    return () => {
+      cancelled = true;
+    };
+  }, [previewStep]);
+
+  useEffect(() => {
     if (previewStep !== 3) return;
 
     const insightsForRecs = location.state?.insights || storedInsights;
@@ -251,6 +319,21 @@ export default function Dashboard({ previewStep = null }) {
 
       localStorage.setItem('lastInsights', JSON.stringify(analysisResult)); // full object
       localStorage.setItem('lastAnalysis', JSON.stringify(analysisResult));
+      localStorage.setItem(
+        ANALYSIS_CACHE_KEY,
+        JSON.stringify({ file_name: selectedFile.name, analysis: analysisResult }),
+      );
+      void saveAnalysis({
+        user_id: USER_ID,
+        file_name: selectedFile.name,
+        kpis: analysisResult.kpis ?? {},
+        channel_breakdown: analysisResult.channel_breakdown ?? [],
+        insights: {
+          daily_trend: analysisResult.daily_trend ?? [],
+          top_campaigns: analysisResult.top_campaigns ?? [],
+          insights_text: analysisResult.insights_text ?? [],
+        },
+      }).catch((error) => console.warn('Analysis was not saved to Supabase:', error));
     } catch (error) {
       console.error('Analyze flow error:', error);
       setUploadError(error.message || 'Something went wrong while analyzing your data.');
@@ -279,6 +362,21 @@ export default function Dashboard({ previewStep = null }) {
 
       localStorage.setItem('lastInsights', JSON.stringify(sampleResult)); // full object
       localStorage.setItem('lastAnalysis', JSON.stringify(sampleResult));
+      localStorage.setItem(
+        ANALYSIS_CACHE_KEY,
+        JSON.stringify({ file_name: selectedFile?.name || 'sample-data.csv', analysis: sampleResult }),
+      );
+      void saveAnalysis({
+        user_id: USER_ID,
+        file_name: selectedFile?.name || 'sample-data.csv',
+        kpis: sampleResult.kpis ?? {},
+        channel_breakdown: sampleResult.channel_breakdown ?? [],
+        insights: {
+          daily_trend: sampleResult.daily_trend ?? [],
+          top_campaigns: sampleResult.top_campaigns ?? [],
+          insights_text: sampleResult.insights_text ?? [],
+        },
+      }).catch((error) => console.warn('Sample analysis was not saved to Supabase:', error));
     } catch (error) {
       console.error('Sample data error:', error);
       setUploadError(error.message || 'Failed to load sample insights.');
@@ -323,6 +421,9 @@ export default function Dashboard({ previewStep = null }) {
   };
 
   const handleStartOver = () => {
+    localStorage.removeItem(ANALYSIS_CACHE_KEY);
+    localStorage.removeItem('lastAnalysis');
+    localStorage.removeItem('lastInsights');
     setSelectedFile(null);
     setUploadError('');
     setHasAnalyzed(false);
@@ -413,7 +514,7 @@ export default function Dashboard({ previewStep = null }) {
           ) : (
             <RecommendationsSection
               recommendations={previewRecommendations || mockRecommendations}
-              summary={previewRecommendationsSummary || (previewRecommendations ? null : { high_count: 2, estimated_impact: '+28% Revenue' })}
+              summary={previewRecommendationsSummary}
               onStartOver={handleStartOver}
               onBack={handleBackToInsights}
             />
@@ -484,6 +585,9 @@ export default function Dashboard({ previewStep = null }) {
                 <button type="button" className="btn-secondary" onClick={() => setCurrentStep(1)}>
                   <ArrowLeft size={18} />
                   Back to Upload
+                </button>
+                <button type="button" className="btn-secondary" onClick={handleStartOver}>
+                  New Upload / Clear
                 </button>
               </div>
 

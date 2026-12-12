@@ -60,6 +60,42 @@ export async function analyzeData(data) {
   }
 }
 
+export async function saveAnalysis(analysis) {
+  try {
+    const response = await client.post('/api/analysis/save', JSON.stringify(analysis), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+    return response.data;
+  } catch (error) {
+    console.error('Save analysis error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to save analysis.'));
+  }
+}
+
+export async function getLatestAnalysis(userId = 'demo-user') {
+  try {
+    const response = await client.get('/api/analysis/latest', {
+      params: { user_id: userId },
+    });
+    return response.data;
+  } catch (error) {
+    console.error('Latest analysis error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to load the latest analysis.'));
+  }
+}
+
+export async function getAnalysisHistory(userId = 'demo-user') {
+  try {
+    const response = await client.get('/api/analysis/history', {
+      params: { user_id: userId },
+    });
+    return response.data;
+  } catch (error) {
+    console.error('Analysis history error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to load analysis history.'));
+  }
+}
+
 export async function getRecommendations(insights, data = null) {
   try {
     if (insights == null && data == null) {
