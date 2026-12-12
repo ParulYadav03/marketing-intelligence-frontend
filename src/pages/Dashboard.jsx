@@ -27,18 +27,50 @@ const STEP_COPY = {
   },
 };
 
-export default function Dashboard() {
+function PreviewUpload() {
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [error, setError] = useState('');
+
+  return (
+    <div className="fade-in">
+      <UploadSection
+        selectedFile={selectedFile}
+        error={error}
+        onFileSelect={(file) => {
+          setError('');
+          setSelectedFile(file);
+        }}
+        onClear={() => {
+          setSelectedFile(null);
+          setError('');
+        }}
+        onAnalyze={() => {
+          if (!selectedFile) {
+            setError('Please select a CSV file before continuing.');
+          }
+        }}
+        onError={setError}
+      />
+    </div>
+  );
+}
+
+export default function Dashboard({ previewStep = null }) {
   const [currentStep, setCurrentStep] = useState(1);
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadError, setUploadError] = useState('');
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
 
+  const isPreview = previewStep !== null;
+  const activeStep = isPreview ? previewStep : currentStep;
+
   const completedSteps = useMemo(() => {
+    if (isPreview) return [];
     const done = [];
     if (selectedFile) done.push(1);
     if (hasAnalyzed) done.push(2);
     return done;
-  }, [selectedFile, hasAnalyzed]);
+  }, [isPreview, selectedFile, hasAnalyzed]);
 
   const canGoToInsights = Boolean(selectedFile);
   const canGoToRecommendations = hasAnalyzed;
@@ -67,6 +99,7 @@ export default function Dashboard() {
   };
 
   const handleStepChange = (stepId) => {
+    if (isPreview) return;
     if (stepId === 1) setCurrentStep(1);
     if (stepId === 2 && canGoToInsights) {
       setHasAnalyzed(true);
@@ -75,13 +108,13 @@ export default function Dashboard() {
     if (stepId === 3 && canGoToRecommendations) setCurrentStep(3);
   };
 
-  const step = STEP_COPY[currentStep];
+  const step = STEP_COPY[activeStep] || STEP_COPY[1];
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-8">
       <div className="card fade-in p-5 sm:p-6">
         <StepIndicator
-          currentStep={currentStep}
+          currentStep={activeStep}
           completedSteps={completedSteps}
           onStepChange={handleStepChange}
         />
@@ -89,13 +122,49 @@ export default function Dashboard() {
 
       <section className="fade-in space-y-2">
         <p className="text-sm font-semibold uppercase tracking-[0.14em] text-primary">
-          {step.kicker}
+          {isPreview ? `Preview - Step ${activeStep} of 3` : step.kicker}
         </p>
-        <h1 className="text-[28px] font-bold leading-tight text-text">{step.title}</h1>
-        <p className="max-w-2xl text-base text-muted">{step.description}</p>
+        <h1 className="text-[28px] font-bold leading-tight text-text">
+          {previewStep === 3 ? 'Recommendations' : step.title}
+        </h1>
+        <p className="max-w-2xl text-base text-muted">
+          {previewStep === 3
+            ? 'AI-powered recommendations will appear here.'
+            : step.description}
+        </p>
       </section>
 
-      {currentStep === 1 && (
+      {/* Preview routes: render single screen directly */}
+      {previewStep === 1 && <PreviewUpload />}
+
+      {previewStep === 2 && (
+        <div className="fade-in space-y-6">
+          <KpiCards kpis={mockInsights.kpis} />
+          <ChartsSection
+            channelData={mockInsights.channelData}
+            weeklyTrend={mockInsights.weeklyTrend}
+            bestChannel={mockInsights.bestChannel}
+            worstChannel={mockInsights.worstChannel}
+          />
+        </div>
+      )}
+
+      {previewStep === 3 && (
+        <div className="card fade-in mx-auto flex w-full max-w-2xl flex-col items-center gap-4 p-10 text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15 text-primary">
+            <Sparkles size={28} />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-semibold text-text">Coming Soon</h2>
+            <p className="text-sm text-muted">
+              Recommendations will be available in the next step.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Default "/" guided flow (unchanged behavior) */}
+      {!isPreview && currentStep === 1 && (
         <div className="fade-in">
           <UploadSection
             selectedFile={selectedFile}
@@ -129,7 +198,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {currentStep === 2 && (
+      {!isPreview && currentStep === 2 && (
         <div className="fade-in space-y-6">
           {!selectedFile ? (
             <div className="card mx-auto flex w-full max-w-xl flex-col items-center gap-4 p-10 text-center">
@@ -189,7 +258,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {currentStep === 3 && (
+      {!isPreview && currentStep === 3 && (
         <div className="card fade-in mx-auto flex w-full max-w-2xl flex-col items-center gap-4 p-10 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15 text-primary">
             <Sparkles size={28} />
