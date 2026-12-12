@@ -77,16 +77,23 @@
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
-    transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    transition: background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
   }
 
-  .btn-primary:hover {
+  .btn-primary:hover:not(:disabled) {
     background-color: #1f5446;
+    transform: translateY(-1px);
+    box-shadow: 0 8px 18px rgba(23, 63, 53, 0.16);
   }
 
   .btn-primary:focus-visible {
     outline: none;
     box-shadow: 0 0 0 3px rgba(23, 63, 53, 0.18);
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .btn-secondary {
@@ -102,16 +109,38 @@
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
   }
 
-  .btn-secondary:hover {
+  .btn-secondary:hover:not(:disabled) {
     background-color: #f7f6f2;
     border-color: #d9d5ca;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 14px rgba(28, 36, 32, 0.06);
   }
 
   .btn-secondary:focus-visible {
     outline: none;
     box-shadow: 0 0 0 3px rgba(23, 63, 53, 0.12);
   }
+
+  .btn-secondary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fade-in {
+  animation: fade-up 0.35s ease-out both;
 }
