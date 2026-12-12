@@ -1,10 +1,12 @@
 import { ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
 import KpiCards from '../components/KpiCards';
+import RecommendationsSection from '../components/RecommendationsSection';
 import StepIndicator from '../components/StepIndicator';
 import UploadSection from '../components/UploadSection';
-import { mockInsights } from '../utils/mockData';
+import { mockInsights, mockRecommendations } from '../utils/mockData';
 
 const STEP_COPY = {
   1: {
@@ -56,6 +58,7 @@ function PreviewUpload() {
 }
 
 export default function Dashboard({ previewStep = null }) {
+  const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState(1);
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadError, setUploadError] = useState('');
@@ -108,6 +111,22 @@ export default function Dashboard({ previewStep = null }) {
     if (stepId === 3 && canGoToRecommendations) setCurrentStep(3);
   };
 
+  const handleStartOver = () => {
+    setSelectedFile(null);
+    setUploadError('');
+    setHasAnalyzed(false);
+    setCurrentStep(1);
+    if (isPreview) navigate('/upload');
+  };
+
+  const handleBackToInsights = () => {
+    if (isPreview) {
+      navigate('/insights');
+      return;
+    }
+    setCurrentStep(2);
+  };
+
   const step = STEP_COPY[activeStep] || STEP_COPY[1];
 
   return (
@@ -150,16 +169,22 @@ export default function Dashboard({ previewStep = null }) {
       )}
 
       {previewStep === 3 && (
-        <div className="card fade-in mx-auto flex w-full max-w-2xl flex-col items-center gap-4 p-10 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15 text-primary">
-            <Sparkles size={28} />
+        <div className="fade-in space-y-4">
+          <div>
+            <button
+              type="button"
+              onClick={handleBackToInsights}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-primary transition-colors hover:text-primary/80"
+            >
+              <ArrowLeft size={16} />
+              Back to Insights
+            </button>
           </div>
-          <div className="space-y-2">
-            <h2 className="text-xl font-semibold text-text">Coming Soon</h2>
-            <p className="text-sm text-muted">
-              Recommendations will be available in the next step.
-            </p>
-          </div>
+          <RecommendationsSection
+            recommendations={mockRecommendations}
+            onStartOver={handleStartOver}
+            onBack={handleBackToInsights}
+          />
         </div>
       )}
 
@@ -259,20 +284,22 @@ export default function Dashboard({ previewStep = null }) {
       )}
 
       {!isPreview && currentStep === 3 && (
-        <div className="card fade-in mx-auto flex w-full max-w-2xl flex-col items-center gap-4 p-10 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15 text-primary">
-            <Sparkles size={28} />
+        <div className="fade-in space-y-4">
+          <div>
+            <button
+              type="button"
+              onClick={handleBackToInsights}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-primary transition-colors hover:text-primary/80"
+            >
+              <ArrowLeft size={16} />
+              Back to Insights
+            </button>
           </div>
-          <div className="space-y-2">
-            <h2 className="text-xl font-semibold text-text">Recommendations are coming next</h2>
-            <p className="text-sm text-muted">
-              This step will turn your insights into clear, practical actions.
-            </p>
-          </div>
-          <button type="button" className="btn-secondary" onClick={() => setCurrentStep(2)}>
-            <ArrowLeft size={18} />
-            Back to Insights
-          </button>
+          <RecommendationsSection
+            recommendations={mockRecommendations}
+            onStartOver={handleStartOver}
+            onBack={handleBackToInsights}
+          />
         </div>
       )}
     </main>
