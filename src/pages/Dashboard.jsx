@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
 import KpiCards from '../components/KpiCards';
 import RecommendationsSection from '../components/RecommendationsSection';
@@ -128,6 +128,7 @@ function PreviewUpload() {
 
 export default function Dashboard({ previewStep = null }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [currentStep, setCurrentStep] = useState(1);
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadError, setUploadError] = useState('');
@@ -136,6 +137,55 @@ export default function Dashboard({ previewStep = null }) {
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [insights, setInsights] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
+  const [previewRecommendations, setPreviewRecommendations] = useState(null);
+  const [previewRecError, setPreviewRecError] = useState('');
+  const [previewRecLoading, setPreviewRecLoading] = useState(false);
+
+  const storedInsights = useMemo(() => {
+    try {
+      const fromState = location.state?.insights;
+      if (fromState) return fromState;
+      const raw = localStorage.getItem('lastInsights');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, [location.state]);
+
+  useEffect(() => {
+    if (previewStep !== 3) return;
+
+    const insightsForRecs = location.state?.insights || storedInsights;
+    if (!insightsForRecs) {
+      // Keep mock preview working when no real insights are available.
+      setPreviewRecommendations(null);
+      setPreviewRecError('');
+      return;
+    }
+
+    let cancelled = false;
+    const load = async () => {
+      setPreviewRecLoading(true);
+      setPreviewRecError('');
+      try {
+        const result = await getRecommendations(insightsForRecs);
+        if (!cancelled) {
+          setPreviewRecommendations(normalizeRecommendations(result));
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setPreviewRecError(error.message || 'Failed to fetch recommendations.');
+        }
+      } finally {
+        if (!cancelled) setPreviewRecLoading(false);
+      }
+    };
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [previewStep, location.state, storedInsights]);
 
   const isPreview = previewStep !== null;
   const activeStep = isPreview ? previewStep : currentStep;
@@ -186,6 +236,9 @@ export default function Dashboard({ previewStep = null }) {
       setRecommendations([]);
       setHasAnalyzed(true);
       setCurrentStep(2);
+
+      localStorage.setItem('lastInsights', JSON.stringify(analysisResult));
+      localStorage.setItem('lastAnalysis', JSON.stringify(analysisResult));
     } catch (error) {
       console.error('Analyze flow error:', error);
       setUploadError(error.message || 'Something went wrong while analyzing your data.');
@@ -209,6 +262,9 @@ export default function Dashboard({ previewStep = null }) {
       if (!selectedFile) {
         setSelectedFile({ name: 'sample-data.csv', size: 0 });
       }
+
+      localStorage.setItem('lastInsights', JSON.stringify(sampleResult));
+      localStorage.setItem('lastAnalysis', JSON.stringify(sampleResult));
     } catch (error) {
       console.error('Sample data error:', error);
       setUploadError(error.message || 'Failed to load sample insights.');
@@ -218,7 +274,8 @@ export default function Dashboard({ previewStep = null }) {
   };
 
   const handleGoToRecommendations = async () => {
-    if (!insights) {
+    const insightsForRecs = insights || storedInsights;
+    if (!insightsForRecs) {
       setUploadError('Please analyze data first.');
       setCurrentStep(1);
       return;
@@ -228,15 +285,13 @@ export default function Dashboard({ previewStep = null }) {
     setLoadingRecommendations(true);
     try {
       // Pass insights object returned from analyze (not raw upload data)
-      const recommendationsResult = await getRecommendations(insights);
+      const recommendationsResult = await getRecommendations(insightsForRecs);
       console.log('Recommendations result (dashboard):', recommendationsResult);
       setRecommendations(normalizeRecommendations(recommendationsResult));
       setCurrentStep(3);
     } catch (error) {
       console.error('Recommendations flow error:', error);
-      // Fallback to mock recommendations so the user can still see the step
-      setRecommendations(mockRecommendations);
-      setCurrentStep(3);
+      setUploadError(error.message || 'Failed to fetch recommendations.');
     } finally {
       setLoadingRecommendations(false);
     }
@@ -326,11 +381,24 @@ export default function Dashboard({ previewStep = null }) {
               Back to Insights
             </button>
           </div>
-          <RecommendationsSection
-            recommendations={mockRecommendations}
-            onStartOver={handleStartOver}
-            onBack={handleBackToInsights}
-          />
+
+          {previewRecLoading ? (
+            <div className="card p-10 text-center text-sm text-muted">Loading recommendations...</div>
+          ) : previewRecError ? (
+            <div className="card mx-auto flex w-full max-w-xl flex-col items-center gap-4 p-10 text-center">
+              <p className="text-base font-semibold text-text">Could not load recommendations</p>
+              <p className="text-sm text-muted">{previewRecError}</p>
+              <button type="button" className="btn-primary" onClick={() => navigate('/upload')}>
+                Back to Upload
+              </button>
+            </div>
+          ) : (
+            <RecommendationsSection
+              recommendations={previewRecommendations || mockRecommendations}
+              onStartOver={handleStartOver}
+              onBack={handleBackToInsights}
+            />
+          )}
         </div>
       )}
 

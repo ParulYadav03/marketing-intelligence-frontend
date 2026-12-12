@@ -60,13 +60,25 @@ export async function analyzeData(data) {
   }
 }
 
-export async function getRecommendations(insights) {
+export async function getRecommendations(insights, data = null) {
   try {
-    const response = await client.post('/api/recommendations', JSON.stringify({ insights }));
+    if (insights == null && data == null) {
+      throw new Error('No insights to generate recommendations');
+    }
+
+    const body = insights != null ? { insights } : { data };
+    console.log('Recommendations request payload:', body);
+
+    const response = await client.post('/api/recommendations', JSON.stringify(body), {
+      headers: { 'Content-Type': 'application/json' },
+    });
     console.log('Recommendations response:', response.data);
     return response.data;
   } catch (error) {
     console.error('Recommendations error:', error?.response?.data || error);
+    if (error instanceof Error && error.message === 'No insights to generate recommendations') {
+      throw error;
+    }
     throw new Error(getErrorMessage(error, 'Failed to fetch recommendations.'));
   }
 }
