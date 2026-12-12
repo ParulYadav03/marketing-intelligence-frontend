@@ -25,7 +25,12 @@ function priorityStyles(priority) {
   return 'bg-gray-100 text-gray-600 border-gray-200';
 }
 
-export default function RecommendationsSection({ recommendations, onStartOver, onBack }) {
+export default function RecommendationsSection({
+  recommendations,
+  summary,
+  onStartOver,
+  onBack,
+}) {
   const [activeFilter, setActiveFilter] = useState('All');
   const [appliedIds, setAppliedIds] = useState([]);
 
@@ -34,7 +39,9 @@ export default function RecommendationsSection({ recommendations, onStartOver, o
     return recommendations.filter((item) => item.priority === activeFilter);
   }, [activeFilter, recommendations]);
 
-  const highCount = recommendations.filter((item) => item.priority === 'High').length;
+  const highCount =
+    summary?.high_count ?? recommendations.filter((item) => item.priority === 'High').length;
+  const estimatedImpact = summary?.estimated_impact ?? '+0% Revenue';
 
   const handleApply = (id) => {
     setAppliedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
@@ -59,7 +66,7 @@ export default function RecommendationsSection({ recommendations, onStartOver, o
         </div>
         <div className="rounded-2xl border border-success/20 bg-success/5 px-4 py-3">
           <p className="text-xs font-medium uppercase tracking-[0.08em] text-muted">Estimated Impact</p>
-          <p className="mt-1 text-lg font-bold text-success">+28% Revenue</p>
+          <p className="mt-1 text-lg font-bold text-success">{estimatedImpact}</p>
         </div>
       </div>
 

@@ -136,8 +136,11 @@ export default function Dashboard({ previewStep = null }) {
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [insights, setInsights] = useState(null);
+  const [analysisRaw, setAnalysisRaw] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
+  const [recommendationsSummary, setRecommendationsSummary] = useState(null);
   const [previewRecommendations, setPreviewRecommendations] = useState(null);
+  const [previewRecommendationsSummary, setPreviewRecommendationsSummary] = useState(null);
   const [previewRecError, setPreviewRecError] = useState('');
   const [previewRecLoading, setPreviewRecLoading] = useState(false);
 
@@ -159,6 +162,7 @@ export default function Dashboard({ previewStep = null }) {
     if (!insightsForRecs) {
       // Keep mock preview working when no real insights are available.
       setPreviewRecommendations(null);
+      setPreviewRecommendationsSummary(null);
       setPreviewRecError('');
       return;
     }
@@ -168,9 +172,11 @@ export default function Dashboard({ previewStep = null }) {
       setPreviewRecLoading(true);
       setPreviewRecError('');
       try {
+        console.log('Sending to recommendations (preview):', insightsForRecs);
         const result = await getRecommendations(insightsForRecs);
         if (!cancelled) {
           setPreviewRecommendations(normalizeRecommendations(result));
+          setPreviewRecommendationsSummary(result?.summary ?? null);
         }
       } catch (error) {
         if (!cancelled) {
@@ -206,7 +212,9 @@ export default function Dashboard({ previewStep = null }) {
     setSelectedFile(file);
     setHasAnalyzed(false);
     setInsights(null);
+    setAnalysisRaw(null);
     setRecommendations([]);
+    setRecommendationsSummary(null);
   };
 
   const handleClearFile = () => {
@@ -214,7 +222,9 @@ export default function Dashboard({ previewStep = null }) {
     setUploadError('');
     setHasAnalyzed(false);
     setInsights(null);
+    setAnalysisRaw(null);
     setRecommendations([]);
+    setRecommendationsSummary(null);
     setCurrentStep(1);
   };
 
@@ -232,12 +242,14 @@ export default function Dashboard({ previewStep = null }) {
       console.log('Analyze result (dashboard):', analysisResult);
 
       const normalizedInsights = normalizeInsights(analysisResult);
+      setAnalysisRaw(analysisResult);
       setInsights(normalizedInsights);
       setRecommendations([]);
+      setRecommendationsSummary(null);
       setHasAnalyzed(true);
       setCurrentStep(2);
 
-      localStorage.setItem('lastInsights', JSON.stringify(analysisResult));
+      localStorage.setItem('lastInsights', JSON.stringify(analysisResult)); // full object
       localStorage.setItem('lastAnalysis', JSON.stringify(analysisResult));
     } catch (error) {
       console.error('Analyze flow error:', error);
@@ -255,15 +267,17 @@ export default function Dashboard({ previewStep = null }) {
       console.log('Sample insights result:', sampleResult);
       const normalizedInsights = normalizeInsights(sampleResult);
 
+      setAnalysisRaw(sampleResult);
       setInsights(normalizedInsights);
       setRecommendations([]);
+      setRecommendationsSummary(null);
       setHasAnalyzed(true);
       setCurrentStep(2);
       if (!selectedFile) {
         setSelectedFile({ name: 'sample-data.csv', size: 0 });
       }
 
-      localStorage.setItem('lastInsights', JSON.stringify(sampleResult));
+      localStorage.setItem('lastInsights', JSON.stringify(sampleResult)); // full object
       localStorage.setItem('lastAnalysis', JSON.stringify(sampleResult));
     } catch (error) {
       console.error('Sample data error:', error);
@@ -274,7 +288,7 @@ export default function Dashboard({ previewStep = null }) {
   };
 
   const handleGoToRecommendations = async () => {
-    const insightsForRecs = insights || storedInsights;
+    const insightsForRecs = analysisRaw || storedInsights || location.state?.insights;
     if (!insightsForRecs) {
       setUploadError('Please analyze data first.');
       setCurrentStep(1);
@@ -284,10 +298,12 @@ export default function Dashboard({ previewStep = null }) {
     setUploadError('');
     setLoadingRecommendations(true);
     try {
-      // Pass insights object returned from analyze (not raw upload data)
+      // Send FULL analyze response (must include kpis + channel_breakdown)
+      console.log('Sending to recommendations:', insightsForRecs);
       const recommendationsResult = await getRecommendations(insightsForRecs);
       console.log('Recommendations result (dashboard):', recommendationsResult);
       setRecommendations(normalizeRecommendations(recommendationsResult));
+      setRecommendationsSummary(recommendationsResult?.summary ?? null);
       setCurrentStep(3);
     } catch (error) {
       console.error('Recommendations flow error:', error);
@@ -311,7 +327,9 @@ export default function Dashboard({ previewStep = null }) {
     setUploadError('');
     setHasAnalyzed(false);
     setInsights(null);
+    setAnalysisRaw(null);
     setRecommendations([]);
+    setRecommendationsSummary(null);
     setLoading(false);
     setLoadingRecommendations(false);
     setCurrentStep(1);
@@ -395,6 +413,7 @@ export default function Dashboard({ previewStep = null }) {
           ) : (
             <RecommendationsSection
               recommendations={previewRecommendations || mockRecommendations}
+              summary={previewRecommendationsSummary || (previewRecommendations ? null : { high_count: 2, estimated_impact: '+28% Revenue' })}
               onStartOver={handleStartOver}
               onBack={handleBackToInsights}
             />
@@ -509,6 +528,7 @@ export default function Dashboard({ previewStep = null }) {
           </div>
           <RecommendationsSection
             recommendations={displayRecommendations}
+            summary={recommendationsSummary}
             onStartOver={handleStartOver}
             onBack={handleBackToInsights}
           />
