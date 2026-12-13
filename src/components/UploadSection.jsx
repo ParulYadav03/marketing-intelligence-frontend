@@ -237,15 +237,6 @@ export default function UploadSection({
             {loading ? 'Analyzing...' : 'Analyze with AI'}
             {!loading && <ArrowRight size={18} />}
           </button>
-          <button
-            type="button"
-            className="btn-secondary w-full sm:flex-1"
-            onClick={downloadSampleCsv}
-            disabled={loading}
-          >
-            <Download size={18} />
-            Download Sample CSV
-          </button>
         </div>
       </div>
     </div>
