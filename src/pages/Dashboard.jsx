@@ -55,6 +55,27 @@ function getStoredAnalysis() {
   );
 }
 
+function isValidAnalysis(analysis) {
+  if (!analysis || typeof analysis !== 'object' || Array.isArray(analysis)) return false;
+
+  const src = analysis?.insights ?? analysis ?? {};
+  const kpis = src?.kpis ?? analysis?.kpis ?? null;
+  const channelBreakdown =
+    src?.channel_breakdown ?? src?.channelBreakdown ?? analysis?.channel_breakdown ?? analysis?.channelBreakdown;
+  const insightsList = src?.insights ?? analysis?.insights;
+  const summary = src?.summary ?? analysis?.summary;
+
+  const hasKpis =
+    kpis &&
+    typeof kpis === 'object' &&
+    Object.keys(kpis).length > 0;
+  const hasChannels = Array.isArray(channelBreakdown) && channelBreakdown.length > 0;
+  const hasInsights = Array.isArray(insightsList) ? insightsList.length > 0 : Boolean(insightsList && typeof insightsList === 'object' && Object.keys(insightsList).length > 0);
+  const hasSummary = summary && typeof summary === 'object' && Object.keys(summary).length > 0;
+
+  return Boolean(hasKpis || hasChannels || hasInsights || hasSummary);
+}
+
 function storeAnalysis(analysis) {
   if (!analysis) return;
   const value = JSON.stringify(analysis);
@@ -179,22 +200,27 @@ export default function Dashboard({ routeStep = 1 }) {
   const location = useLocation();
 
   // Lazy init from localStorage so refresh on /results or /recommendations doesn't flash to upload.
-  const [analysisRaw, setAnalysisRaw] = useState(() => getStoredAnalysis());
+  // Only treat as "analyzed" if the stored analysis is VALID.
+  const [analysisRaw, setAnalysisRaw] = useState(() => {
+    const stored = getStoredAnalysis();
+    return isValidAnalysis(stored) ? stored : null;
+  });
   const [insights, setInsights] = useState(() => {
     const stored = getStoredAnalysis();
-    return stored ? normalizeInsights(stored) : null;
+    return isValidAnalysis(stored) ? normalizeInsights(stored) : null;
   });
 
   // IMPORTANT: do NOT create a fake "Previous analysis" 0B file.
-  // If analysis exists, we'll redirect to /results. If not, restore the real uploaded file (if any).
+  // If a VALID analysis exists, user should be on /results (redirect effect handles it).
+  // If NOT analyzed, restore the real uploaded file (if any) so refresh keeps it.
   const [selectedFile, setSelectedFile] = useState(() => {
     const storedAnalysis = getStoredAnalysis();
-    if (storedAnalysis) return null;
+    if (isValidAnalysis(storedAnalysis)) return null;
     return restoreFileFromStorage();
   });
   const [fileContent, setFileContent] = useState(() => {
     const storedAnalysis = getStoredAnalysis();
-    if (storedAnalysis) return '';
+    if (isValidAnalysis(storedAnalysis)) return '';
     return getStoredUploadedFileMeta()?.content || '';
   });
 
@@ -206,7 +232,7 @@ export default function Dashboard({ routeStep = 1 }) {
   const [restoring, setRestoring] = useState(false);
 
   const activeStep = routeStep;
-  const hasAnalysis = Boolean(analysisRaw && insights);
+  const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
   const didInitialRedirect = useRef(false);
 
   const completedSteps = useMemo(() => {
@@ -216,29 +242,31 @@ export default function Dashboard({ routeStep = 1 }) {
     return done;
   }, [hasAnalysis, selectedFile]);
 
-  // If user lands on upload route after refresh and a completed analysis exists, go to results.
+  // If user lands on upload route after refresh and a VALID completed analysis exists, go to results.
+  // IMPORTANT: Do NOT redirect just because an uploaded file exists. File != Analysis.
   useEffect(() => {
     if (activeStep !== 1) return;
     if (didInitialRedirect.current) return;
     didInitialRedirect.current = true;
 
     const stored = getStoredAnalysis();
-    if (stored) {
+    if (isValidAnalysis(stored)) {
       navigate('/results', { replace: true });
     }
   }, [activeStep, navigate]);
 
   // Restore analysis on /results or /recommendations if missing (refresh/direct link).
+  // Guard: only show results/recommendations when a VALID analysis exists.
   useEffect(() => {
     if (activeStep === 1) return;
-    if (analysisRaw && insights) return;
+    if (isValidAnalysis(analysisRaw) && insights) return;
 
     let cancelled = false;
     const restore = async () => {
       setRestoring(true);
       try {
         const local = getStoredAnalysis();
-        if (local) {
+        if (isValidAnalysis(local)) {
           if (!cancelled) {
             setAnalysisRaw(local);
             setInsights(normalizeInsights(local));
@@ -249,22 +277,20 @@ export default function Dashboard({ routeStep = 1 }) {
         // Try backend latest analysis
         const latest = await getLatestAnalysis(USER_ID);
         const payload = latest?.analysis ?? latest?.data ?? latest;
-        const normalized = normalizeInsights(payload);
-        const hasUsefulData =
-          payload && (payload.kpis || payload.channel_breakdown || payload.insights || normalized?.kpis);
 
-        if (hasUsefulData) {
+        if (isValidAnalysis(payload)) {
           if (!cancelled) {
             setAnalysisRaw(payload);
-            setInsights(normalized);
+            setInsights(normalizeInsights(payload));
             storeAnalysis(payload);
           }
           return;
         }
 
+        // No valid analysis -> go to upload (even if an uploaded file exists).
         if (!cancelled) navigate('/', { replace: true });
       } catch (error) {
-        console.warn('No persisted analysis found, redirecting to upload:', error);
+        console.warn('No valid analysis found, redirecting to upload:', error);
         if (!cancelled) navigate('/', { replace: true });
       } finally {
         if (!cancelled) setRestoring(false);
@@ -280,8 +306,11 @@ export default function Dashboard({ routeStep = 1 }) {
   // Load recommendations when on /recommendations.
   useEffect(() => {
     if (activeStep !== 3) return;
-    const insightsForRecs = location.state?.insights || analysisRaw || getStoredAnalysis();
-    if (!insightsForRecs) return;
+    const insightsForRecs =
+      (isValidAnalysis(location.state?.insights) && location.state?.insights) ||
+      (isValidAnalysis(analysisRaw) && analysisRaw) ||
+      (isValidAnalysis(getStoredAnalysis()) && getStoredAnalysis());
+    if (!isValidAnalysis(insightsForRecs)) return;
 
     let cancelled = false;
     const load = async () => {
@@ -397,10 +426,10 @@ export default function Dashboard({ routeStep = 1 }) {
   const handleStepChange = (stepId) => {
     if (stepId === 1) navigate('/');
     if (stepId === 2) {
-      if (hasAnalysis || getStoredAnalysis()) navigate('/results');
+      if (hasAnalysis || isValidAnalysis(getStoredAnalysis())) navigate('/results');
     }
     if (stepId === 3) {
-      if (hasAnalysis || getStoredAnalysis()) navigate('/recommendations');
+      if (hasAnalysis || isValidAnalysis(getStoredAnalysis())) navigate('/recommendations');
     }
   };
 
