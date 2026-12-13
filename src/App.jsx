@@ -42,10 +42,12 @@ function App() {
         </header>
 
         <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/upload" element={<Dashboard previewStep={1} />} />
-          <Route path="/insights" element={<Dashboard previewStep={2} />} />
-          <Route path="/recommendations" element={<Dashboard previewStep={3} />} />
+          <Route path="/" element={<Dashboard routeStep={1} />} />
+          <Route path="/upload" element={<Dashboard routeStep={1} />} />
+          <Route path="/dashboard" element={<Dashboard routeStep={1} />} />
+          <Route path="/insights" element={<Dashboard routeStep={2} />} />
+          <Route path="/results" element={<Dashboard routeStep={2} />} />
+          <Route path="/recommendations" element={<Dashboard routeStep={3} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
