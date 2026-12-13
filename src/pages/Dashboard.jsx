@@ -13,9 +13,7 @@ import {
 } from '../services/api';
 import {
   getLatestAnalysisFromDb,
-  getLatestUploadedFileFromDb,
   saveAnalysisToDb,
-  saveUploadedFileToDb,
 } from '../services/supabaseDb';
 import { isSupabaseConfigured } from '../services/supabase';
 import { mockInsights, mockRecommendations } from '../utils/mockData';
@@ -43,6 +41,7 @@ const STEP_COPY = {
 
 const USER_ID = 'demo-user';
 const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
+const UPLOAD_STORAGE_KEY = 'marketing_upload';
 const UPLOADED_FILE_KEY = `uploadedFile:${USER_ID}`;
 
 function safeParse(json) {
@@ -90,47 +89,12 @@ function storeAnalysis(analysis) {
   localStorage.setItem('lastInsights', value);
 }
 
-function getStoredUploadedFileMeta() {
-  return safeParse(localStorage.getItem(UPLOADED_FILE_KEY));
+function getStoredUpload() {
+  return safeParse(localStorage.getItem(UPLOAD_STORAGE_KEY));
 }
 
-function clearStoredUploadedFile() {
-  localStorage.removeItem(UPLOADED_FILE_KEY);
-}
-
-function restoreFileFromStorage() {
-  const stored = getStoredUploadedFileMeta();
-  if (!stored || typeof stored.content !== 'string' || !stored.name) return null;
-  if (stored.content.length === 0) return null;
-
-  try {
-    return new File([stored.content], stored.name, {
-      type: stored.type || 'text/csv',
-      lastModified: stored.lastModified || Date.now(),
-    });
-  } catch (error) {
-    console.warn('Failed to restore file from storage:', error);
-    return null;
-  }
-}
-
-async function persistUploadedFile(file) {
-  try {
-    const content = await file.text();
-    const payload = {
-      name: file.name,
-      size: file.size,
-      type: file.type || 'text/csv',
-      lastModified: file.lastModified || Date.now(),
-      content,
-      uploadedAt: new Date().toISOString(),
-    };
-    localStorage.setItem(UPLOADED_FILE_KEY, JSON.stringify(payload));
-    return content;
-  } catch (error) {
-    console.warn('Failed to save uploaded file content to localStorage:', error);
-    return null;
-  }
+function clearStoredUpload() {
+  localStorage.removeItem(UPLOAD_STORAGE_KEY);
 }
 
 function normalizeInsights(payload) {
@@ -216,11 +180,22 @@ export default function Dashboard({ routeStep = 1 }) {
     return isValidAnalysis(stored) ? normalizeInsights(stored) : null;
   });
 
-  // IMPORTANT: do NOT create a fake "Previous analysis" 0B file.
-  // If a VALID analysis exists, user should be on /results (redirect effect handles it).
-  // If NOT analyzed, restore the real uploaded file (Supabase first, then local cache) in effect.
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [fileContent, setFileContent] = useState('');
+  // Restore uploaded file from localStorage (browser-local only).
+  const [selectedFile, setSelectedFile] = useState(() => {
+    const stored = getStoredUpload();
+    if (stored?.name && typeof stored.content === 'string') {
+      try {
+        return new File([stored.content], stored.name, {
+          type: stored.type || 'text/csv',
+          lastModified: stored.lastModified || Date.now(),
+        });
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  });
+  const [fileContent, setFileContent] = useState(() => getStoredUpload()?.content || '');
 
   const [uploadError, setUploadError] = useState('');
   const [fileInvalid, setFileInvalid] = useState(false);
@@ -233,7 +208,6 @@ export default function Dashboard({ routeStep = 1 }) {
   const activeStep = routeStep;
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
   const didInitialRedirect = useRef(false);
-  const userTouchedFileRef = useRef(false);
 
   const completedSteps = useMemo(() => {
     const done = [];
@@ -252,58 +226,8 @@ export default function Dashboard({ routeStep = 1 }) {
     const stored = getStoredAnalysis();
     if (isValidAnalysis(stored)) {
       navigate('/results', { replace: true });
-      return;
     }
-
-    // No valid analysis: restore uploaded file (prefer Supabase, then local cache)
-    let cancelled = false;
-    const restoreUploadedFile = async () => {
-      if (userTouchedFileRef.current) return;
-
-      if (isSupabaseConfigured) {
-        try {
-          const row = await getLatestUploadedFileFromDb(USER_ID);
-          if (!cancelled && row?.file_content && row?.file_name) {
-            const restored = new File([row.file_content], row.file_name, {
-              type: row.file_type || 'text/csv',
-              lastModified: Date.now(),
-            });
-            setSelectedFile(restored);
-            setFileContent(row.file_content);
-            // refresh local cache
-            localStorage.setItem(
-              UPLOADED_FILE_KEY,
-              JSON.stringify({
-                name: row.file_name,
-                size: row.file_size ?? restored.size,
-                type: row.file_type || 'text/csv',
-                lastModified: Date.now(),
-                content: row.file_content,
-                uploadedAt: row.created_at || new Date().toISOString(),
-              }),
-            );
-            return;
-          }
-        } catch (error) {
-          console.error('Failed to restore uploaded file from Supabase:', error);
-        }
-      } else {
-        console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
-      }
-
-      // Local cache fallback
-      const localFile = restoreFileFromStorage();
-      if (!cancelled && localFile) {
-        setSelectedFile(localFile);
-        setFileContent(getStoredUploadedFileMeta()?.content || '');
-      }
-    };
-
-    restoreUploadedFile();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeStep, navigate, selectedFile, fileContent]);
+  }, [activeStep, navigate]);
 
   // Restore analysis on /results or /recommendations if missing (refresh/direct link).
   // Guard: only show results/recommendations when a VALID analysis exists.
@@ -399,57 +323,29 @@ export default function Dashboard({ routeStep = 1 }) {
   }, [activeStep, analysisRaw, location.state]);
 
   const handleFileSelect = async (file) => {
-    userTouchedFileRef.current = true;
     setUploadError('');
     setFileInvalid(false);
     setSelectedFile(file);
     setRecommendations([]);
     setRecommendationsSummary(null);
 
-    let content = '';
     try {
-      content = await file.text();
+      const content = await file.text();
       setFileContent(content);
-    } catch {
-      setFileContent('');
-      setUploadError('Could not read the selected file. Please try again.');
-      return;
-    }
-
-    // Cache locally (backup only)
-    try {
+      // Save uploaded file in browser-local storage only (not Supabase/global state).
       localStorage.setItem(
-        UPLOADED_FILE_KEY,
+        UPLOAD_STORAGE_KEY,
         JSON.stringify({
           name: file.name,
           size: file.size,
           type: file.type || 'text/csv',
           lastModified: file.lastModified || Date.now(),
           content,
-          uploadedAt: new Date().toISOString(),
         }),
       );
-    } catch (error) {
-      console.warn('Failed to cache uploaded file locally:', error);
-    }
-
-    // Save to Supabase (source of truth)
-    if (!isSupabaseConfigured) {
-      console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
-      return;
-    }
-
-    try {
-      await saveUploadedFileToDb({
-        userId: USER_ID,
-        fileName: file.name,
-        fileSize: file.size,
-        fileType: file.type || 'text/csv',
-        content,
-      });
-    } catch (error) {
-      console.error('Failed to save uploaded file to Supabase:', error);
-      setUploadError(error.message || 'Could not save file to Supabase.');
+    } catch {
+      setFileContent('');
+      setUploadError('Could not read the selected file. Please try again.');
     }
   };
 
@@ -458,7 +354,7 @@ export default function Dashboard({ routeStep = 1 }) {
     setFileContent('');
     setUploadError('');
     setFileInvalid(false);
-    clearStoredUploadedFile();
+    clearStoredUpload();
   };
 
   const handleAnalyze = async () => {

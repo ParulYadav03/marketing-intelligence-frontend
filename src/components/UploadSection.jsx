@@ -205,7 +205,7 @@ export default function UploadSection({
                 onClick={onClear}
                 className="text-xs font-medium text-muted underline-offset-2 hover:text-text hover:underline"
               >
-                Remove
+                Remove / Clear file
               </button>
             </div>
           </div>
