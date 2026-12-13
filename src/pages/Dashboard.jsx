@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
 import KpiCards from '../components/KpiCards';
@@ -37,6 +37,7 @@ const STEP_COPY = {
 
 const USER_ID = 'demo-user';
 const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
+const UPLOADED_FILE_KEY = `uploadedFile:${USER_ID}`;
 
 function safeParse(json) {
   try {
@@ -60,6 +61,49 @@ function storeAnalysis(analysis) {
   localStorage.setItem(LAST_ANALYSIS_KEY, value);
   localStorage.setItem('lastAnalysis', value);
   localStorage.setItem('lastInsights', value);
+}
+
+function getStoredUploadedFileMeta() {
+  return safeParse(localStorage.getItem(UPLOADED_FILE_KEY));
+}
+
+function clearStoredUploadedFile() {
+  localStorage.removeItem(UPLOADED_FILE_KEY);
+}
+
+function restoreFileFromStorage() {
+  const stored = getStoredUploadedFileMeta();
+  if (!stored || typeof stored.content !== 'string' || !stored.name) return null;
+  if (stored.content.length === 0) return null;
+
+  try {
+    return new File([stored.content], stored.name, {
+      type: stored.type || 'text/csv',
+      lastModified: stored.lastModified || Date.now(),
+    });
+  } catch (error) {
+    console.warn('Failed to restore file from storage:', error);
+    return null;
+  }
+}
+
+async function persistUploadedFile(file) {
+  try {
+    const content = await file.text();
+    const payload = {
+      name: file.name,
+      size: file.size,
+      type: file.type || 'text/csv',
+      lastModified: file.lastModified || Date.now(),
+      content,
+      uploadedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(UPLOADED_FILE_KEY, JSON.stringify(payload));
+    return content;
+  } catch (error) {
+    console.warn('Failed to save uploaded file content to localStorage:', error);
+    return null;
+  }
 }
 
 function normalizeInsights(payload) {
@@ -140,10 +184,20 @@ export default function Dashboard({ routeStep = 1 }) {
     const stored = getStoredAnalysis();
     return stored ? normalizeInsights(stored) : null;
   });
+
+  // IMPORTANT: do NOT create a fake "Previous analysis" 0B file.
+  // If analysis exists, we'll redirect to /results. If not, restore the real uploaded file (if any).
   const [selectedFile, setSelectedFile] = useState(() => {
-    const stored = getStoredAnalysis();
-    return stored ? { name: stored?.file_name || stored?.filename || 'Previous analysis', size: 0 } : null;
+    const storedAnalysis = getStoredAnalysis();
+    if (storedAnalysis) return null;
+    return restoreFileFromStorage();
   });
+  const [fileContent, setFileContent] = useState(() => {
+    const storedAnalysis = getStoredAnalysis();
+    if (storedAnalysis) return '';
+    return getStoredUploadedFileMeta()?.content || '';
+  });
+
   const [uploadError, setUploadError] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
@@ -153,6 +207,7 @@ export default function Dashboard({ routeStep = 1 }) {
 
   const activeStep = routeStep;
   const hasAnalysis = Boolean(analysisRaw && insights);
+  const didInitialRedirect = useRef(false);
 
   const completedSteps = useMemo(() => {
     const done = [];
@@ -160,6 +215,18 @@ export default function Dashboard({ routeStep = 1 }) {
     if (hasAnalysis) done.push(2);
     return done;
   }, [hasAnalysis, selectedFile]);
+
+  // If user lands on upload route after refresh and a completed analysis exists, go to results.
+  useEffect(() => {
+    if (activeStep !== 1) return;
+    if (didInitialRedirect.current) return;
+    didInitialRedirect.current = true;
+
+    const stored = getStoredAnalysis();
+    if (stored) {
+      navigate('/results', { replace: true });
+    }
+  }, [activeStep, navigate]);
 
   // Restore analysis on /results or /recommendations if missing (refresh/direct link).
   useEffect(() => {
@@ -175,7 +242,6 @@ export default function Dashboard({ routeStep = 1 }) {
           if (!cancelled) {
             setAnalysisRaw(local);
             setInsights(normalizeInsights(local));
-            setSelectedFile((prev) => prev || { name: local?.file_name || local?.filename || 'Previous analysis', size: 0 });
           }
           return;
         }
@@ -191,7 +257,6 @@ export default function Dashboard({ routeStep = 1 }) {
           if (!cancelled) {
             setAnalysisRaw(payload);
             setInsights(normalized);
-            setSelectedFile((prev) => prev || { name: payload?.file_name || 'Previous analysis', size: 0 });
             storeAnalysis(payload);
           }
           return;
@@ -233,6 +298,7 @@ export default function Dashboard({ routeStep = 1 }) {
         if (!cancelled) {
           setRecommendations([]);
           setRecommendationsSummary(null);
+          setUploadError(error.message || 'Failed to load recommendations.');
         }
       } finally {
         if (!cancelled) setLoadingRecommendations(false);
@@ -245,26 +311,45 @@ export default function Dashboard({ routeStep = 1 }) {
     };
   }, [activeStep, analysisRaw, location.state]);
 
-  const handleFileSelect = (file) => {
+  const handleFileSelect = async (file) => {
     setUploadError('');
     setSelectedFile(file);
+    setRecommendations([]);
+    setRecommendationsSummary(null);
+
+    const content = await persistUploadedFile(file);
+    if (typeof content === 'string') {
+      setFileContent(content);
+    } else {
+      // Fallback: still keep file in memory for this session.
+      try {
+        const text = await file.text();
+        setFileContent(text);
+      } catch {
+        setFileContent('');
+      }
+    }
   };
 
   const handleClearFile = () => {
     setSelectedFile(null);
+    setFileContent('');
     setUploadError('');
+    clearStoredUploadedFile();
   };
 
   const handleAnalyze = async () => {
-    if (!selectedFile) {
-      setUploadError('Please upload CSV first');
+    if (loading) return;
+
+    if (!selectedFile || selectedFile.size === 0 || !fileContent) {
+      setUploadError('File is empty. Please upload again.');
       return;
     }
 
     setUploadError('');
     setLoading(true);
     try {
-      const analysisResult = await analyzeFile(selectedFile);
+      const analysisResult = await analyzeFile(selectedFile, { timeoutMs: 30000 });
       console.log('Analyze result (dashboard):', analysisResult);
 
       const normalizedInsights = normalizeInsights(analysisResult);
@@ -285,6 +370,8 @@ export default function Dashboard({ routeStep = 1 }) {
   };
 
   const handleUseSampleData = async () => {
+    if (loading) return;
+
     setUploadError('');
     setLoading(true);
     try {
@@ -296,7 +383,6 @@ export default function Dashboard({ routeStep = 1 }) {
       setInsights(normalizedInsights);
       setRecommendations([]);
       setRecommendationsSummary(null);
-      setSelectedFile({ name: 'sample-data.csv', size: 0 });
       storeAnalysis(sampleResult);
 
       navigate('/results');
@@ -320,6 +406,7 @@ export default function Dashboard({ routeStep = 1 }) {
 
   const handleStartOver = () => {
     setSelectedFile(null);
+    setFileContent('');
     setUploadError('');
     setAnalysisRaw(null);
     setInsights(null);
@@ -327,12 +414,16 @@ export default function Dashboard({ routeStep = 1 }) {
     setRecommendationsSummary(null);
     setLoading(false);
     setLoadingRecommendations(false);
+    clearStoredUploadedFile();
+    localStorage.removeItem(LAST_ANALYSIS_KEY);
+    localStorage.removeItem('lastAnalysis');
+    localStorage.removeItem('lastInsights');
     navigate('/');
   };
 
   const step = STEP_COPY[activeStep] || STEP_COPY[1];
   const displayInsights = insights || mockInsights;
-  const displayRecommendations = recommendations.length > 0 ? recommendations : [];
+  const displayRecommendations = recommendations.length > 0 ? recommendations : mockRecommendations;
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-8">
@@ -371,7 +462,7 @@ export default function Dashboard({ routeStep = 1 }) {
                 ? 'Analyzing your data. This may take a moment...'
                 : selectedFile
                   ? 'File is ready. You can continue to insights.'
-                  : 'Upload a file to unlock the next step.'}
+                  : 'No file selected. Upload a CSV to continue.'}
             </p>
             <button
               type="button"
@@ -409,7 +500,9 @@ export default function Dashboard({ routeStep = 1 }) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="rounded-xl border border-border bg-white px-4 py-2 text-sm text-muted">
                   Showing insights for{' '}
-                  <span className="font-semibold text-text">{selectedFile?.name || 'Previous analysis'}</span>
+                  <span className="font-semibold text-text">
+                    {analysisRaw?.file_name || analysisRaw?.filename || selectedFile?.name || 'Uploaded data'}
+                  </span>
                 </div>
                 <button type="button" className="btn-secondary" onClick={() => navigate('/')}>
                   <ArrowLeft size={18} />
@@ -456,6 +549,12 @@ export default function Dashboard({ routeStep = 1 }) {
             </button>
           </div>
 
+          {uploadError && (
+            <div className="rounded-xl border border-error/20 bg-error/5 px-4 py-3 text-sm text-error">
+              {uploadError}
+            </div>
+          )}
+
           {restoring || loadingRecommendations ? (
             <div className="card p-10 text-center text-sm text-muted">Loading recommendations...</div>
           ) : !hasAnalysis ? (
@@ -468,7 +567,7 @@ export default function Dashboard({ routeStep = 1 }) {
             </div>
           ) : (
             <RecommendationsSection
-              recommendations={displayRecommendations.length > 0 ? displayRecommendations : mockRecommendations}
+              recommendations={displayRecommendations}
               summary={recommendationsSummary}
               onStartOver={handleStartOver}
               onBack={() => navigate('/results')}

@@ -33,18 +33,28 @@ export async function uploadCSV(file) {
   }
 }
 
-export async function analyzeFile(file) {
+export async function analyzeFile(file, { timeoutMs = 30000 } = {}) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
   try {
     const formData = new FormData();
     formData.append('file', file);
 
     console.log('Analyze file request:', { name: file?.name, size: file?.size });
-    const response = await client.post('/api/analyze', formData);
+    const response = await client.post('/api/analyze', formData, {
+      signal: controller.signal,
+    });
     console.log('Analyze file response:', response.data);
     return response.data;
   } catch (error) {
+    if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') {
+      throw new Error('Request timed out, please try again.');
+    }
     console.error('Analyze file error:', error?.response?.data || error);
     throw new Error(getErrorMessage(error, 'Failed to analyze file.'));
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
