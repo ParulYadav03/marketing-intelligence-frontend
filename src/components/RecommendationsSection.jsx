@@ -1,6 +1,7 @@
 import {
   Briefcase,
   Check,
+  Download,
   Lightbulb,
   Mail,
   Megaphone,
@@ -9,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { exportRecommendations } from '../services/api';
 import {
   getAppliedRecommendationIdsFromDb,
   saveRecommendationStateToDb,
@@ -71,6 +73,8 @@ export default function RecommendationsSection({
   });
   const [applyError, setApplyError] = useState('');
   const [applyingIds, setApplyingIds] = useState([]);
+  const [exporting, setExporting] = useState('');
+  const [exportError, setExportError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -149,8 +153,69 @@ export default function RecommendationsSection({
     }
   };
 
+  const handleExport = async (status = 'all') => {
+    setExportError('');
+    setExporting(status);
+    try {
+      const response = await exportRecommendations({
+        format: 'csv',
+        status,
+        userId: USER_ID,
+      });
+
+      const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const date = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = `marketing-recommendations-${date}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Export failed:', error);
+      setExportError(error.message || 'Export failed, try again');
+    } finally {
+      setExporting('');
+    }
+  };
+
   return (
     <div className="fade-in space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-medium text-muted">Export</p>
+          <p className="text-xs text-muted">Download recommendations as CSV for reporting.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => handleExport('all')}
+            disabled={Boolean(exporting)}
+          >
+            <Download size={16} />
+            {exporting === 'all' ? 'Exporting...' : 'Export CSV'}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => handleExport('applied')}
+            disabled={Boolean(exporting)}
+          >
+            <Download size={16} />
+            {exporting === 'applied' ? 'Exporting...' : 'Export Applied Only'}
+          </button>
+        </div>
+      </div>
+
+      {exportError && (
+        <div className="rounded-xl border border-error/20 bg-error/5 px-4 py-3 text-sm text-error">
+          {exportError}
+        </div>
+      )}
+
       <div className="card flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="flex items-start gap-4">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">

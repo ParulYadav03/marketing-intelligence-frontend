@@ -170,4 +170,29 @@ export async function getSampleInsights() {
   }
 }
 
+export async function exportRecommendations({ format = 'csv', status = 'all', userId = 'demo-user' } = {}) {
+  try {
+    const response = await client.get('/api/export', {
+      params: { format, status, user_id: userId },
+      responseType: 'blob',
+    });
+    return response;
+  } catch (error) {
+    // When responseType is blob, error body may be a Blob
+    const blob = error?.response?.data;
+    if (blob instanceof Blob) {
+      try {
+        const text = await blob.text();
+        const parsed = JSON.parse(text);
+        throw new Error(parsed?.error || parsed?.message || 'Export failed, try again');
+      } catch (parseError) {
+        if (parseError instanceof Error && parseError.message && parseError.message !== 'Export failed, try again') {
+          // if JSON parse failed we fall through
+        }
+      }
+    }
+    throw new Error(getErrorMessage(error, 'Export failed, try again'));
+  }
+}
+
 export { API_BASE };
