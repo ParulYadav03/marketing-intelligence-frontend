@@ -8,10 +8,16 @@ import StepIndicator from '../components/StepIndicator';
 import UploadSection from '../components/UploadSection';
 import {
   analyzeFile,
-  getLatestAnalysis,
   getRecommendations,
   getSampleInsights,
 } from '../services/api';
+import {
+  getLatestAnalysisFromDb,
+  getLatestUploadedFileFromDb,
+  saveAnalysisToDb,
+  saveUploadedFileToDb,
+} from '../services/supabaseDb';
+import { isSupabaseConfigured } from '../services/supabase';
 import { mockInsights, mockRecommendations } from '../utils/mockData';
 
 const STEP_COPY = {
@@ -212,17 +218,9 @@ export default function Dashboard({ routeStep = 1 }) {
 
   // IMPORTANT: do NOT create a fake "Previous analysis" 0B file.
   // If a VALID analysis exists, user should be on /results (redirect effect handles it).
-  // If NOT analyzed, restore the real uploaded file (if any) so refresh keeps it.
-  const [selectedFile, setSelectedFile] = useState(() => {
-    const storedAnalysis = getStoredAnalysis();
-    if (isValidAnalysis(storedAnalysis)) return null;
-    return restoreFileFromStorage();
-  });
-  const [fileContent, setFileContent] = useState(() => {
-    const storedAnalysis = getStoredAnalysis();
-    if (isValidAnalysis(storedAnalysis)) return '';
-    return getStoredUploadedFileMeta()?.content || '';
-  });
+  // If NOT analyzed, restore the real uploaded file (Supabase first, then local cache) in effect.
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [fileContent, setFileContent] = useState('');
 
   const [uploadError, setUploadError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -234,6 +232,7 @@ export default function Dashboard({ routeStep = 1 }) {
   const activeStep = routeStep;
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
   const didInitialRedirect = useRef(false);
+  const userTouchedFileRef = useRef(false);
 
   const completedSteps = useMemo(() => {
     const done = [];
@@ -252,8 +251,58 @@ export default function Dashboard({ routeStep = 1 }) {
     const stored = getStoredAnalysis();
     if (isValidAnalysis(stored)) {
       navigate('/results', { replace: true });
+      return;
     }
-  }, [activeStep, navigate]);
+
+    // No valid analysis: restore uploaded file (prefer Supabase, then local cache)
+    let cancelled = false;
+    const restoreUploadedFile = async () => {
+      if (userTouchedFileRef.current) return;
+
+      if (isSupabaseConfigured) {
+        try {
+          const row = await getLatestUploadedFileFromDb(USER_ID);
+          if (!cancelled && row?.file_content && row?.file_name) {
+            const restored = new File([row.file_content], row.file_name, {
+              type: row.file_type || 'text/csv',
+              lastModified: Date.now(),
+            });
+            setSelectedFile(restored);
+            setFileContent(row.file_content);
+            // refresh local cache
+            localStorage.setItem(
+              UPLOADED_FILE_KEY,
+              JSON.stringify({
+                name: row.file_name,
+                size: row.file_size ?? restored.size,
+                type: row.file_type || 'text/csv',
+                lastModified: Date.now(),
+                content: row.file_content,
+                uploadedAt: row.created_at || new Date().toISOString(),
+              }),
+            );
+            return;
+          }
+        } catch (error) {
+          console.error('Failed to restore uploaded file from Supabase:', error);
+        }
+      } else {
+        console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
+      }
+
+      // Local cache fallback
+      const localFile = restoreFileFromStorage();
+      if (!cancelled && localFile) {
+        setSelectedFile(localFile);
+        setFileContent(getStoredUploadedFileMeta()?.content || '');
+      }
+    };
+
+    restoreUploadedFile();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStep, navigate, selectedFile, fileContent]);
 
   // Restore analysis on /results or /recommendations if missing (refresh/direct link).
   // Guard: only show results/recommendations when a VALID analysis exists.
@@ -265,24 +314,32 @@ export default function Dashboard({ routeStep = 1 }) {
     const restore = async () => {
       setRestoring(true);
       try {
+        // Prefer Supabase (source of truth)
+        if (isSupabaseConfigured) {
+          try {
+            const dbRow = await getLatestAnalysisFromDb(USER_ID);
+            const payload = dbRow?.raw_response || dbRow?.insights || dbRow;
+            if (isValidAnalysis(payload)) {
+              if (!cancelled) {
+                setAnalysisRaw(payload);
+                setInsights(normalizeInsights(payload));
+                storeAnalysis(payload);
+              }
+              return;
+            }
+          } catch (dbError) {
+            console.error('Failed to load latest analysis from Supabase:', dbError);
+          }
+        } else {
+          console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
+        }
+
+        // Cache fallback
         const local = getStoredAnalysis();
         if (isValidAnalysis(local)) {
           if (!cancelled) {
             setAnalysisRaw(local);
             setInsights(normalizeInsights(local));
-          }
-          return;
-        }
-
-        // Try backend latest analysis
-        const latest = await getLatestAnalysis(USER_ID);
-        const payload = latest?.analysis ?? latest?.data ?? latest;
-
-        if (isValidAnalysis(payload)) {
-          if (!cancelled) {
-            setAnalysisRaw(payload);
-            setInsights(normalizeInsights(payload));
-            storeAnalysis(payload);
           }
           return;
         }
@@ -341,22 +398,56 @@ export default function Dashboard({ routeStep = 1 }) {
   }, [activeStep, analysisRaw, location.state]);
 
   const handleFileSelect = async (file) => {
+    userTouchedFileRef.current = true;
     setUploadError('');
     setSelectedFile(file);
     setRecommendations([]);
     setRecommendationsSummary(null);
 
-    const content = await persistUploadedFile(file);
-    if (typeof content === 'string') {
+    let content = '';
+    try {
+      content = await file.text();
       setFileContent(content);
-    } else {
-      // Fallback: still keep file in memory for this session.
-      try {
-        const text = await file.text();
-        setFileContent(text);
-      } catch {
-        setFileContent('');
-      }
+    } catch {
+      setFileContent('');
+      setUploadError('Could not read the selected file. Please try again.');
+      return;
+    }
+
+    // Cache locally (backup only)
+    try {
+      localStorage.setItem(
+        UPLOADED_FILE_KEY,
+        JSON.stringify({
+          name: file.name,
+          size: file.size,
+          type: file.type || 'text/csv',
+          lastModified: file.lastModified || Date.now(),
+          content,
+          uploadedAt: new Date().toISOString(),
+        }),
+      );
+    } catch (error) {
+      console.warn('Failed to cache uploaded file locally:', error);
+    }
+
+    // Save to Supabase (source of truth)
+    if (!isSupabaseConfigured) {
+      console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
+      return;
+    }
+
+    try {
+      await saveUploadedFileToDb({
+        userId: USER_ID,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type || 'text/csv',
+        content,
+      });
+    } catch (error) {
+      console.error('Failed to save uploaded file to Supabase:', error);
+      setUploadError(error.message || 'Could not save file to Supabase.');
     }
   };
 
@@ -386,7 +477,27 @@ export default function Dashboard({ routeStep = 1 }) {
       setInsights(normalizedInsights);
       setRecommendations([]);
       setRecommendationsSummary(null);
-      storeAnalysis(analysisResult);
+      storeAnalysis(analysisResult); // local cache
+
+      // Save to Supabase (source of truth)
+      if (isSupabaseConfigured) {
+        try {
+          await saveAnalysisToDb({
+            userId: USER_ID,
+            fileName: selectedFile?.name || null,
+            summary: analysisResult?.summary ?? null,
+            insights: analysisResult?.insights ?? analysisResult?.kpis ?? null,
+            recommendations: analysisResult?.recommendations ?? null,
+            rawResponse: analysisResult,
+          });
+        } catch (dbError) {
+          console.error('Failed to save analysis to Supabase:', dbError);
+          // Do not block showing results; show a real error.
+          setUploadError(dbError.message || 'Could not save analysis to Supabase.');
+        }
+      } else {
+        console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
+      }
 
       // URL-based navigation (not state-only)
       navigate('/results');
@@ -412,7 +523,24 @@ export default function Dashboard({ routeStep = 1 }) {
       setInsights(normalizedInsights);
       setRecommendations([]);
       setRecommendationsSummary(null);
-      storeAnalysis(sampleResult);
+      storeAnalysis(sampleResult); // local cache
+
+      if (isSupabaseConfigured) {
+        try {
+          await saveAnalysisToDb({
+            userId: USER_ID,
+            fileName: 'sample-data.csv',
+            summary: sampleResult?.summary ?? null,
+            insights: sampleResult?.insights ?? sampleResult?.kpis ?? null,
+            recommendations: sampleResult?.recommendations ?? null,
+            rawResponse: sampleResult,
+          });
+        } catch (dbError) {
+          console.error('Failed to save sample analysis to Supabase:', dbError);
+        }
+      } else {
+        console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
+      }
 
       navigate('/results');
     } catch (error) {

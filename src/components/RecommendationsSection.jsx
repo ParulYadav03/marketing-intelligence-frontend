@@ -1,6 +1,19 @@
-import { Briefcase, Check, Lightbulb, Mail, Megaphone, RotateCcw, Search, Sparkles } from 'lucide-react';
+import {
+  Briefcase,
+  Check,
+  Lightbulb,
+  Mail,
+  Megaphone,
+  RotateCcw,
+  Search,
+  Sparkles,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { applyRecommendation, getAppliedRecommendations } from '../services/api';
+import {
+  getAppliedRecommendationIdsFromDb,
+  saveRecommendationStateToDb,
+} from '../services/supabaseDb';
+import { isSupabaseConfigured } from '../services/supabase';
 
 const filters = ['All', 'High', 'Medium', 'Low'];
 
@@ -63,16 +76,23 @@ export default function RecommendationsSection({
     let cancelled = false;
 
     const loadApplied = async () => {
+      if (!isSupabaseConfigured) {
+        console.error(
+          'Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars',
+        );
+        return;
+      }
+
       try {
-        const response = await getAppliedRecommendations(USER_ID);
-        const ids = normalizeAppliedIds(response);
-        if (!cancelled && response?.configured) {
-          setAppliedIds(ids);
-          localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(ids));
+        const ids = await getAppliedRecommendationIdsFromDb(USER_ID);
+        if (!cancelled) {
+          const normalized = normalizeAppliedIds(ids);
+          setAppliedIds(normalized);
+          localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(normalized));
         }
       } catch (error) {
-        console.warn('Using cached applied recommendations:', error);
-        // Keep localStorage cache as backup if DB fetch fails.
+        console.warn('Could not load applied recommendations from Supabase, using cache:', error);
+        // Keep localStorage cache as backup.
       }
     };
 
@@ -91,9 +111,11 @@ export default function RecommendationsSection({
   const estimatedImpact = summary?.estimated_impact ?? 'Not available';
 
   const cacheApplied = (recId) => {
-    const nextIds = [...new Set([...appliedIds, recId])];
-    setAppliedIds(nextIds);
-    localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(nextIds));
+    setAppliedIds((prev) => {
+      const nextIds = [...new Set([...prev, recId])];
+      localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(nextIds));
+      return nextIds;
+    });
   };
 
   const handleApply = async (rec) => {
@@ -104,29 +126,24 @@ export default function RecommendationsSection({
     setApplyingIds((ids) => [...ids, recId]);
 
     try {
-      const response = await applyRecommendation(
-        {
-          ...rec,
-          recommendation_id: recId,
-          status: 'applied',
-        },
-        USER_ID,
-      );
-      if (response?.saved) {
-        cacheApplied(recId);
-      } else {
-        cacheApplied(recId);
-        setApplyError(
-          response?.error ||
-            (response?.configured
-              ? 'Saved locally; could not sync with Supabase.'
-              : 'Saved locally; Supabase is not configured.'),
+      if (!isSupabaseConfigured) {
+        throw new Error(
+          'Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars',
         );
       }
+
+      await saveRecommendationStateToDb({
+        userId: USER_ID,
+        recommendationId: recId,
+        status: 'applied',
+        recommendation: rec,
+      });
+
+      cacheApplied(recId);
     } catch (error) {
       console.error('Apply failed:', error);
-      cacheApplied(recId);
-      setApplyError(`Saved locally; ${error.message || 'could not sync with Supabase.'}`);
+      // Show real error only when Supabase actually fails.
+      setApplyError(error.message || 'Could not save recommendation to Supabase.');
     } finally {
       setApplyingIds((ids) => ids.filter((id) => id !== recId));
     }
