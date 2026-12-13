@@ -16,6 +16,7 @@ import {
   saveRecommendationStateToDb,
 } from '../services/supabaseDb';
 import { isSupabaseConfigured } from '../services/supabase';
+import { mapRecommendationsToExportRows, toCsvString } from '../utils/csvExport';
 
 const filters = ['All', 'High', 'Medium', 'Low'];
 
@@ -173,13 +174,7 @@ export default function RecommendationsSection({
   };
 
   const downloadCsv = (rows, filename) => {
-    const headers = ['Title', 'Channel', 'Priority', 'Impact', 'Effort', 'Why (evidence from data)', 'Status', 'Applied_Date'];
-    const escape = (value) => {
-      const str = String(value ?? '');
-      if (/[",\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
-      return str;
-    };
-    const csv = [headers.join(','), ...rows.map((row) => headers.map((h) => escape(row[h])).join(','))].join('\n');
+    const csv = toCsvString(rows);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -196,24 +191,6 @@ export default function RecommendationsSection({
     setExporting(status);
     const date = new Date().toISOString().slice(0, 10);
     const filename = `marketing-recommendations-${date}.csv`;
-
-    const buildLocalRows = () => {
-      const rows = (recommendations || []).map((rec) => {
-        const recId = String(rec.id ?? rec.recommendation_id ?? rec.title ?? '');
-        const isApplied = appliedIds.includes(recId);
-        return {
-          Title: rec.title || '',
-          Channel: rec.channel || '',
-          Priority: rec.priority || '',
-          Impact: rec.impact || '',
-          Effort: rec.effort || '',
-          'Why (evidence from data)': rec.reason || rec.why || '',
-          Status: isApplied ? 'Applied' : 'Pending',
-          Applied_Date: isApplied ? new Date().toISOString() : '',
-        };
-      });
-      return status === 'applied' ? rows.filter((r) => r.Status === 'Applied') : rows;
-    };
 
     try {
       // Prefer backend export, but fall back to local CSV from displayed recommendations.
@@ -235,9 +212,13 @@ export default function RecommendationsSection({
     } catch (error) {
       console.error('Export backend failed, falling back to local CSV:', error);
 
-      const localRows = buildLocalRows();
+      const localRows = mapRecommendationsToExportRows(
+        recommendations || [],
+        appliedIds,
+        status,
+        new Date().toISOString(),
+      );
       if (localRows.length === 0) {
-        // No local rows either: show friendly message (no raw technical error)
         if (status === 'applied') {
           setExportError('No applied recommendations to export yet. Apply a recommendation first.');
         } else {
@@ -246,7 +227,6 @@ export default function RecommendationsSection({
         return;
       }
 
-      // Fallback succeeds: download locally, no scary error.
       downloadCsv(localRows, filename);
     } finally {
       setExporting('');
