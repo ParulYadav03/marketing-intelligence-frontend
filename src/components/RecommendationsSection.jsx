@@ -153,10 +153,70 @@ export default function RecommendationsSection({
     }
   };
 
+  const toFriendlyExportError = (error) => {
+    const status = error?.response?.status;
+    const message = String(error?.message || '').toLowerCase();
+
+    if (!navigator.onLine || message.includes('network error') || message.includes('failed to fetch')) {
+      return 'No internet connection. Please check your connection and try again.';
+    }
+    if (status === 404) {
+      return 'Export service is not available right now. Please refresh and try again.';
+    }
+    if (status === 500) {
+      return 'Something went wrong while exporting. Please try again in a moment.';
+    }
+    if (message.includes('no recommendations')) {
+      return 'No recommendations to export yet. Please upload a file and run Analyze first.';
+    }
+    return 'Export failed, try again.';
+  };
+
+  const downloadCsv = (rows, filename) => {
+    const headers = ['Title', 'Channel', 'Priority', 'Impact', 'Effort', 'Why (evidence from data)', 'Status', 'Applied_Date'];
+    const escape = (value) => {
+      const str = String(value ?? '');
+      if (/[",\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
+      return str;
+    };
+    const csv = [headers.join(','), ...rows.map((row) => headers.map((h) => escape(row[h])).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  };
+
   const handleExport = async (status = 'all') => {
     setExportError('');
     setExporting(status);
+    const date = new Date().toISOString().slice(0, 10);
+    const filename = `marketing-recommendations-${date}.csv`;
+
+    const buildLocalRows = () => {
+      const rows = (recommendations || []).map((rec) => {
+        const recId = String(rec.id ?? rec.recommendation_id ?? rec.title ?? '');
+        const isApplied = appliedIds.includes(recId);
+        return {
+          Title: rec.title || '',
+          Channel: rec.channel || '',
+          Priority: rec.priority || '',
+          Impact: rec.impact || '',
+          Effort: rec.effort || '',
+          'Why (evidence from data)': rec.reason || rec.why || '',
+          Status: isApplied ? 'Applied' : 'Pending',
+          Applied_Date: isApplied ? new Date().toISOString() : '',
+        };
+      });
+      return status === 'applied' ? rows.filter((r) => r.Status === 'Applied') : rows;
+    };
+
     try {
+      // Prefer backend export, but fall back to local CSV from displayed recommendations.
       const response = await exportRecommendations({
         format: 'csv',
         status,
@@ -166,16 +226,28 @@ export default function RecommendationsSection({
       const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
-      const date = new Date().toISOString().slice(0, 10);
       link.href = url;
-      link.download = `marketing-recommendations-${date}.csv`;
+      link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
     } catch (error) {
-      console.error('Export failed:', error);
-      setExportError(error.message || 'Export failed, try again');
+      console.error('Export backend failed, falling back to local CSV:', error);
+
+      const localRows = buildLocalRows();
+      if (localRows.length === 0) {
+        // No local rows either: show friendly message (no raw technical error)
+        if (status === 'applied') {
+          setExportError('No applied recommendations to export yet. Apply a recommendation first.');
+        } else {
+          setExportError('No recommendations to export yet. Please upload a file and run Analyze first.');
+        }
+        return;
+      }
+
+      // Fallback succeeds: download locally, no scary error.
+      downloadCsv(localRows, filename);
     } finally {
       setExporting('');
     }
@@ -212,7 +284,14 @@ export default function RecommendationsSection({
 
       {exportError && (
         <div className="rounded-xl border border-error/20 bg-error/5 px-4 py-3 text-sm text-error">
-          {exportError}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <span>{exportError}</span>
+            {exportError.toLowerCase().includes('upload a file') && (
+              <button type="button" className="btn-secondary w-full sm:w-auto" onClick={onStartOver}>
+                Upload File
+              </button>
+            )}
+          </div>
         </div>
       )}
 
