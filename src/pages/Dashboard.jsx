@@ -503,7 +503,17 @@ export default function Dashboard({ routeStep = 1 }) {
       navigate('/results');
     } catch (error) {
       console.error('Analyze flow error:', error);
-      setUploadError(error.message || 'Something went wrong while analyzing your data.');
+      const raw = String(error?.message || '');
+      const lower = raw.toLowerCase();
+      if (lower.includes('missing required columns') || lower.includes('missing columns')) {
+        setUploadError(
+          'This file is not a marketing file. It is missing: date, campaign, channel, spend, revenue, clicks, conversions, impressions. Please download the Sample CSV and try again.',
+        );
+      } else if (!navigator.onLine || lower.includes('network error') || lower.includes('failed to fetch')) {
+        setUploadError('No internet connection. Please check your connection and try again.');
+      } else {
+        setUploadError(raw || 'Something went wrong while analyzing your data. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
@@ -624,7 +634,7 @@ export default function Dashboard({ routeStep = 1 }) {
             <button
               type="button"
               onClick={handleAnalyze}
-              disabled={!selectedFile || loading}
+              disabled={!selectedFile || loading || Boolean(uploadError)}
               className="inline-flex items-center gap-2 text-sm font-semibold text-primary transition-colors disabled:cursor-not-allowed disabled:text-muted"
             >
               {loading ? 'Analyzing...' : 'Next: See your performance insights'}

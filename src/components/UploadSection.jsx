@@ -169,7 +169,7 @@ export default function UploadSection({
         </div>
 
         {selectedFile && (
-          <div className="mt-6 rounded-2xl border border-success/20 bg-success/5 p-4">
+          <div className={`mt-6 rounded-2xl border p-4 ${error ? 'border-error/20 bg-error/5' : 'border-success/20 bg-success/5'}`}>
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-primary border border-border">
@@ -178,10 +178,17 @@ export default function UploadSection({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-text">{selectedFile.name}</p>
                   <p className="mt-1 text-xs text-muted">{formatFileSize(selectedFile.size)}</p>
-                  <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-success">
-                    <CheckCircle2 size={14} />
-                    Ready to analyze
-                  </p>
+                  {error ? (
+                    <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-error">
+                      <AlertCircle size={14} />
+                      Cannot analyze - Invalid marketing file
+                    </p>
+                  ) : (
+                    <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-success">
+                      <CheckCircle2 size={14} />
+                      Ready to analyze
+                    </p>
+                  )}
                 </div>
               </div>
               <button
@@ -198,6 +205,15 @@ export default function UploadSection({
         {error && (
           <div className="mt-5 space-y-3">
             <ErrorBanner message={error} />
+            <button
+              type="button"
+              className="btn-secondary w-full"
+              onClick={downloadSampleCsv}
+              disabled={loading}
+            >
+              <Download size={18} />
+              Download Sample CSV
+            </button>
             {onUseSampleData && (
               <button
                 type="button"
@@ -216,7 +232,7 @@ export default function UploadSection({
             type="button"
             className="btn-primary w-full sm:flex-1"
             onClick={onAnalyze}
-            disabled={loading}
+            disabled={loading || !selectedFile || Boolean(error)}
           >
             {loading ? 'Analyzing...' : 'Analyze with AI'}
             {!loading && <ArrowRight size={18} />}
