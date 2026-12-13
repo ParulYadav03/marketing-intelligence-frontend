@@ -41,6 +41,7 @@ function downloadSampleCsv() {
 export default function UploadSection({
   selectedFile,
   error,
+  fileInvalid = false,
   onFileSelect,
   onClear,
   onAnalyze,
@@ -169,7 +170,7 @@ export default function UploadSection({
         </div>
 
         {selectedFile && (
-          <div className={`mt-6 rounded-2xl border p-4 ${error ? 'border-error/20 bg-error/5' : 'border-success/20 bg-success/5'}`}>
+          <div className={`mt-6 rounded-2xl border p-4 ${fileInvalid ? 'border-error/20 bg-error/5' : 'border-success/20 bg-success/5'}`}>
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-primary border border-border">
@@ -178,7 +179,7 @@ export default function UploadSection({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-text">{selectedFile.name}</p>
                   <p className="mt-1 text-xs text-muted">{formatFileSize(selectedFile.size)}</p>
-                  {error ? (
+                  {fileInvalid ? (
                     <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-error">
                       <AlertCircle size={14} />
                       Cannot analyze - Invalid marketing file
@@ -232,7 +233,7 @@ export default function UploadSection({
             type="button"
             className="btn-primary w-full sm:flex-1"
             onClick={onAnalyze}
-            disabled={loading || !selectedFile || Boolean(error)}
+            disabled={loading || !selectedFile || fileInvalid}
           >
             {loading ? 'Analyzing...' : 'Analyze with AI'}
             {!loading && <ArrowRight size={18} />}

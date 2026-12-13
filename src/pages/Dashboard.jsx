@@ -223,6 +223,7 @@ export default function Dashboard({ routeStep = 1 }) {
   const [fileContent, setFileContent] = useState('');
 
   const [uploadError, setUploadError] = useState('');
+  const [fileInvalid, setFileInvalid] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [recommendations, setRecommendations] = useState([]);
@@ -400,6 +401,7 @@ export default function Dashboard({ routeStep = 1 }) {
   const handleFileSelect = async (file) => {
     userTouchedFileRef.current = true;
     setUploadError('');
+    setFileInvalid(false);
     setSelectedFile(file);
     setRecommendations([]);
     setRecommendationsSummary(null);
@@ -455,6 +457,7 @@ export default function Dashboard({ routeStep = 1 }) {
     setSelectedFile(null);
     setFileContent('');
     setUploadError('');
+    setFileInvalid(false);
     clearStoredUploadedFile();
   };
 
@@ -467,6 +470,7 @@ export default function Dashboard({ routeStep = 1 }) {
     }
 
     setUploadError('');
+    setFileInvalid(false);
     setLoading(true);
     try {
       const analysisResult = await analyzeFile(selectedFile, { timeoutMs: 30000 });
@@ -506,12 +510,17 @@ export default function Dashboard({ routeStep = 1 }) {
       const raw = String(error?.message || '');
       const lower = raw.toLowerCase();
       if (lower.includes('missing required columns') || lower.includes('missing columns')) {
+        setFileInvalid(true);
         setUploadError(
           'This file is not a marketing file. It is missing: date, campaign, channel, spend, revenue, clicks, conversions, impressions. Please download the Sample CSV and try again.',
         );
       } else if (!navigator.onLine || lower.includes('network error') || lower.includes('failed to fetch')) {
+        // File is fine; network failed. Keep file "Ready to analyze" so user can retry.
+        setFileInvalid(false);
         setUploadError('No internet connection. Please check your connection and try again.');
       } else {
+        // AI/server error - keep file valid so user can retry.
+        setFileInvalid(false);
         setUploadError(raw || 'Something went wrong while analyzing your data. Please try again.');
       }
     } finally {
@@ -615,10 +624,14 @@ export default function Dashboard({ routeStep = 1 }) {
           <UploadSection
             selectedFile={selectedFile}
             error={uploadError}
+            fileInvalid={fileInvalid}
             onFileSelect={handleFileSelect}
             onClear={handleClearFile}
             onAnalyze={handleAnalyze}
-            onError={setUploadError}
+            onError={(msg) => {
+              setUploadError(msg);
+              setFileInvalid(false);
+            }}
             loading={loading}
             onUseSampleData={handleUseSampleData}
           />
@@ -634,7 +647,7 @@ export default function Dashboard({ routeStep = 1 }) {
             <button
               type="button"
               onClick={handleAnalyze}
-              disabled={!selectedFile || loading || Boolean(uploadError)}
+              disabled={!selectedFile || loading || fileInvalid}
               className="inline-flex items-center gap-2 text-sm font-semibold text-primary transition-colors disabled:cursor-not-allowed disabled:text-muted"
             >
               {loading ? 'Analyzing...' : 'Next: See your performance insights'}
