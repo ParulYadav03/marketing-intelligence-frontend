@@ -64,18 +64,27 @@ export async function saveAnalysisToDb({
   rawResponse,
 }) {
   ensureSupabase();
-  const { data, error } = await supabase
+  const basePayload = {
+    user_id: userId,
+    file_name: fileName ?? null,
+    summary: summary ?? null,
+    insights: insights ?? null,
+    recommendations: recommendations ?? null,
+  };
+
+  const payloadWithRaw = { ...basePayload, raw_response: rawResponse ?? null };
+
+  let { data, error } = await supabase
     .from('analyses')
-    .insert({
-      user_id: userId,
-      file_name: fileName ?? null,
-      summary: summary ?? null,
-      insights: insights ?? null,
-      recommendations: recommendations ?? null,
-      raw_response: rawResponse ?? null,
-    })
+    .insert(payloadWithRaw)
     .select()
     .single();
+
+  // Tolerate missing raw_response column on older DB schemas.
+  if (error && String(error.message || '').toLowerCase().includes('raw_response')) {
+    console.warn('analyses.raw_response missing; retrying insert without raw_response.');
+    ({ data, error } = await supabase.from('analyses').insert(basePayload).select().single());
+  }
 
   if (error) throw error;
   return data;

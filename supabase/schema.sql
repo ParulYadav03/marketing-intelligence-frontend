@@ -26,6 +26,15 @@ create table if not exists public.analyses (
   created_at timestamptz not null default now()
 );
 
+-- Safe migrations for existing tables (run even if table already existed)
+alter table public.analyses add column if not exists user_id text;
+alter table public.analyses add column if not exists file_name text;
+alter table public.analyses add column if not exists summary jsonb;
+alter table public.analyses add column if not exists insights jsonb;
+alter table public.analyses add column if not exists recommendations jsonb;
+alter table public.analyses add column if not exists raw_response jsonb;
+alter table public.analyses add column if not exists created_at timestamptz default now();
+
 -- 3) Recommendation apply/dismiss state
 create table if not exists public.recommendations_state (
   id uuid primary key default gen_random_uuid(),
