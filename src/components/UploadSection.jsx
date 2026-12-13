@@ -154,7 +154,11 @@ export default function UploadSection({
           />
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-sm text-muted">
+        <p className="mt-4 text-center text-xs text-muted">
+          Required columns: Date, Campaign, Channel, Spend, Revenue, Conversions
+        </p>
+
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm text-muted">
           <span className="inline-flex items-center gap-2">
             <FileSpreadsheet size={15} className="text-primary" />
             CSV only
@@ -163,10 +167,14 @@ export default function UploadSection({
             <AlertCircle size={15} className="text-primary" />
             Max 5MB
           </span>
-          <span className="inline-flex items-center gap-2">
-            <Download size={15} className="text-primary" />
-            Sample file try karein
-          </span>
+          <button
+            type="button"
+            onClick={downloadSampleCsv}
+            className="inline-flex items-center gap-2 rounded-lg border border-primary/30 bg-white px-3 py-1.5 text-sm font-medium text-primary transition-colors hover:bg-primary/5"
+          >
+            <Download size={15} />
+            Download Sample CSV
+          </button>
         </div>
 
         {selectedFile && (
