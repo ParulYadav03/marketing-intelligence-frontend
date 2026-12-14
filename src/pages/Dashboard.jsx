@@ -308,12 +308,13 @@ export default function Dashboard({ routeStep = 1 }) {
   const location = useLocation();
 
   // Lazy init from localStorage so refresh on /results or /recommendations doesn't flash to upload.
-  // Only treat as "analyzed" if the stored analysis is VALID.
   const [analysisRaw, setAnalysisRaw] = useState(() => {
+    if (routeStep === 1) return null;
     const stored = getStoredAnalysis();
     return isValidAnalysis(stored) ? stored : null;
   });
   const [insights, setInsights] = useState(() => {
+    if (routeStep === 1) return null;
     const stored = getStoredAnalysis();
     return isValidAnalysis(stored) ? normalizeInsights(stored) : null;
   });
@@ -354,10 +355,10 @@ export default function Dashboard({ routeStep = 1 }) {
 
   const completedSteps = useMemo(() => {
     const done = [];
-    if (hasAnalysis || selectedFile) done.push(1);
-    if (hasAnalysis) done.push(2);
+    if (activeStep > 1 && (hasAnalysis || selectedFile)) done.push(1);
+    if (activeStep > 2 && hasAnalysis) done.push(2);
     return done;
-  }, [hasAnalysis, selectedFile]);
+  }, [activeStep, hasAnalysis, selectedFile]);
 
   // Restore analysis on /results or /recommendations if missing (refresh/direct link).
   // Guard: only show results/recommendations when a VALID analysis exists.

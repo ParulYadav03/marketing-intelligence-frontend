@@ -55,6 +55,7 @@ describe('Dashboard upload route', () => {
     expect(screen.getByText('Upload your marketing data')).toBeTruthy();
     expect(screen.getByTestId('current-path').textContent).toBe('/');
     expect(screen.queryByText('Saved results')).toBeNull();
+    expect(screen.queryByText('Completed')).toBeNull();
   });
 
   it('still restores persisted results when refreshing the results route', () => {
@@ -76,5 +77,6 @@ describe('Dashboard upload route', () => {
 
     expect(screen.getByText('Performance insights')).toBeTruthy();
     expect(screen.getByTestId('current-path').textContent).toBe('/results');
+    expect(screen.getByText('Completed')).toBeTruthy();
   });
 });
