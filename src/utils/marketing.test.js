@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { mapRecommendationsToExportRows, toCsvString } from './csvExport';
-import { aggregateInsightsCsvRows, normalizeDateValue, parseInsightsCsv } from './insightsData';
+import {
+  mapRecommendationsToExportRows,
+  RECOMMENDATION_EXPORT_HEADERS,
+  toCsvString,
+} from './csvExport';
+import {
+  aggregateInsightsCsvRows,
+  normalizeDateValue,
+  parseInsightsCsv,
+} from './insightsData';
+import { formatExportDate } from './formatters';
 import { validateMarketingCsvColumns, validateMarketingCsvText } from './validation';
 import { getRecommendationStatusLabel, normalizeRecommendationStatus } from './status';
 import { createSampleMarketingCsv } from './sampleMarketingCsv';
@@ -12,19 +21,25 @@ import {
 } from './recommendationScope';
 
 describe('CSV export', () => {
-  it('includes Status header and marks applied rows as Applied', () => {
+  it('exports all recommendations with session status and grounded metrics', () => {
     const recommendations = [
-      { id: 'rec-1', title: 'Increase Meta Budget', channel: 'Meta', priority: 'High', impact: '+18%', effort: 'Low', reason: 'Strong ROI' },
-      { id: 'rec-2', title: 'Pause LinkedIn', channel: 'LinkedIn', priority: 'Medium', impact: 'Save budget', effort: 'Low', reason: 'Low conversions' },
+      { id: 'rec-1', title: 'Increase Meta Budget', channel: 'Meta', priority: 'High', spend: 100, revenue: 250, action: 'Increase the budget.' },
+      { id: 'rec-2', title: 'Pause LinkedIn', channel: 'LinkedIn', priority: 'Medium', spend: 80, revenue: 40, action: 'Reduce the budget.' },
+      { id: 'rec-3', title: 'Keep YouTube', channel: 'YouTube', priority: 'Low', spend: 50, revenue: 100, action: 'Keep current spend.' },
     ];
 
-    const rows = mapRecommendationsToExportRows(recommendations, ['rec-1'], 'all', '2026-04-15');
-    const csv = toCsvString(rows);
+    const rows = mapRecommendationsToExportRows(recommendations, {
+      'rec-1': 'applied',
+      'rec-2': 'rejected',
+    });
+    const csv = toCsvString(rows, RECOMMENDATION_EXPORT_HEADERS);
 
-    expect(csv.split('\n')[0]).toContain('Status');
-    expect(rows.find((r) => r.Title === 'Increase Meta Budget')?.Status).toBe('Applied');
-    expect(rows.find((r) => r.Title === 'Pause LinkedIn')?.Status).toBe('Pending');
-    expect(csv).toContain('Applied');
+    expect(csv.split('\n')).toEqual([
+      'title,channel,priority,status,spend,revenue,roas,action',
+      'Increase Meta Budget,Meta,High,Applied,100,250,2.5,Increase the budget.',
+      'Pause LinkedIn,LinkedIn,Medium,Rejected,80,40,0.5,Reduce the budget.',
+      'Keep YouTube,YouTube,Low,Pending,50,100,2,Keep current spend.',
+    ]);
   });
 
   it('exports selected source columns with CSV escaping', () => {
@@ -48,6 +63,8 @@ describe('Insights CSV data', () => {
     const data = aggregateInsightsCsvRows(parsed.rows.filter((row) => row.date === '2026-04-01'));
 
     expect(normalizeDateValue('04/01/2026')).toBe('2026-04-01');
+    expect(formatExportDate('2026-04-01')).toBe('04/01/26');
+    expect(normalizeDateValue(formatExportDate('2026-04-01'))).toBe('2026-04-01');
     expect(parsed.error).toBeNull();
     expect(data.weeklyTrend).toHaveLength(1);
     expect(data.weeklyTrend[0]).toMatchObject({ spend: 150, revenue: 375, clicks: 30 });

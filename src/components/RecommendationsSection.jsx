@@ -8,18 +8,12 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { exportRecommendations } from '../services/api';
+import { useMemo, useState } from 'react';
 import {
-  getAppliedRecommendationIdsFromDb,
-  saveRecommendationStateToDb,
-} from '../services/supabaseDb';
-import { isSupabaseConfigured } from '../services/supabase';
-import { mapRecommendationsToExportRows, toCsvString } from '../utils/csvExport';
-import {
-  getRecommendationIdsForScope,
-  scopeRecommendationId,
-} from '../utils/recommendationScope';
+  mapRecommendationsToExportRows,
+  RECOMMENDATION_EXPORT_HEADERS,
+  toCsvString,
+} from '../utils/csvExport';
 
 const filters = ['All', 'High', 'Medium', 'Low'];
 
@@ -58,32 +52,8 @@ function formatCurrency(value) {
   }).format(value);
 }
 
-const USER_ID = 'demo-user';
-const APPLIED_CACHE_KEY = 'appliedRecommendations:demo-user';
-
-function normalizeAppliedIds(payload) {
-  const raw =
-    payload?.applied_ids ??
-    payload?.appliedIds ??
-    payload?.ids ??
-    payload?.data ??
-    payload?.items ??
-    payload;
-
-  if (Array.isArray(raw)) {
-    return raw
-      .map((item) => {
-        if (typeof item === 'string' || typeof item === 'number') return String(item);
-        return String(item?.recommendation_id ?? item?.id ?? item?.rec_id ?? '');
-      })
-      .filter(Boolean);
-  }
-
-  return [];
-}
-
 export default function RecommendationsSection({
-  recommendations,
+  recommendations = [],
   summary,
   channelData = [],
   kicker,
@@ -92,58 +62,13 @@ export default function RecommendationsSection({
   loading = false,
   canApplyAll = true,
   error = '',
-  analysisScope = 'legacy',
+  statuses = {},
+  onStatusChange = () => {},
   onStartOver,
   onBack,
 }) {
   const [activeFilter, setActiveFilter] = useState('All');
-  const scopedAppliedCacheKey = `${APPLIED_CACHE_KEY}:${encodeURIComponent(analysisScope)}`;
-  const [appliedIds, setAppliedIds] = useState(() => {
-    try {
-      const cached = localStorage.getItem(scopedAppliedCacheKey);
-      return cached ? JSON.parse(cached) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [applyError, setApplyError] = useState('');
-  const [applyingIds, setApplyingIds] = useState([]);
-  const [applyingAll, setApplyingAll] = useState(false);
-  const [exporting, setExporting] = useState('');
   const [exportError, setExportError] = useState('');
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadApplied = async () => {
-      if (!isSupabaseConfigured) {
-        console.error(
-          'Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars',
-        );
-        return;
-      }
-
-      try {
-        const ids = await getAppliedRecommendationIdsFromDb(USER_ID);
-        if (!cancelled) {
-          const normalized = getRecommendationIdsForScope(
-            normalizeAppliedIds(ids),
-            analysisScope,
-          );
-          setAppliedIds(normalized);
-          localStorage.setItem(scopedAppliedCacheKey, JSON.stringify(normalized));
-        }
-      } catch (error) {
-        console.warn('Could not load applied recommendations from Supabase, using cache:', error);
-        // Keep localStorage cache as backup.
-      }
-    };
-
-    loadApplied();
-    return () => {
-      cancelled = true;
-    };
-  }, [analysisScope, scopedAppliedCacheKey]);
 
   const filtered = useMemo(() => {
     if (activeFilter === 'All') return recommendations;
@@ -152,105 +77,46 @@ export default function RecommendationsSection({
 
   const highCount = summary?.high_count ?? 0;
   const estimatedImpact = summary?.estimated_impact ?? 'Not available';
-  const hasPendingRecommendations = recommendations.some(
-    (recommendation) =>
-      !appliedIds.includes(getRecommendationId(recommendation)) &&
-      !applyingIds.includes(getRecommendationId(recommendation)),
+  const statusCounts = useMemo(
+    () =>
+      recommendations.reduce(
+        (counts, recommendation) => {
+          const status = statuses[getRecommendationId(recommendation)];
+          if (status === 'applied') counts.approved += 1;
+          else if (status === 'rejected') counts.rejected += 1;
+          else counts.pending += 1;
+          return counts;
+        },
+        { approved: 0, rejected: 0, pending: 0 },
+      ),
+    [recommendations, statuses],
   );
-  const allRecommendationsApplied =
-    recommendations.length > 0 && !hasPendingRecommendations;
+  const hasPendingRecommendations = statusCounts.pending > 0;
+  const allRecommendationsReviewed =
+    recommendations.length > 0 && statusCounts.pending === 0;
   const maxChannelRoi = Math.max(0, ...channelData.map((channel) => getNumericValue(channel.roi) ?? 0));
   const maxChannelSpend = Math.max(
     0,
     ...channelData.map((channel) => getNumericValue(channel.spend) ?? 0),
   );
 
-  const cacheApplied = (recId) => {
-    setAppliedIds((prev) => {
-      const nextIds = [...new Set([...prev, recId])];
-      localStorage.setItem(scopedAppliedCacheKey, JSON.stringify(nextIds));
-      return nextIds;
-    });
-  };
-
-  const handleApply = async (rec) => {
+  const handleStatusChange = (rec, status) => {
     const recId = getRecommendationId(rec);
-    if (appliedIds.includes(recId) || applyingIds.includes(recId)) return false;
-
-    setApplyError('');
-    setApplyingIds((ids) => [...ids, recId]);
-
-    try {
-      if (!isSupabaseConfigured) {
-        throw new Error(
-          'Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars',
-        );
-      }
-
-      await saveRecommendationStateToDb({
-        userId: USER_ID,
-        recommendationId: scopeRecommendationId(analysisScope, recId),
-        status: 'applied',
-        recommendation: rec,
-      });
-
-      cacheApplied(recId);
-      return true;
-    } catch (error) {
-      console.error('Apply failed:', error);
-      // Show real error only when Supabase actually fails.
-      setApplyError(error.message || 'Could not save recommendation to Supabase.');
-      return false;
-    } finally {
-      setApplyingIds((ids) => ids.filter((id) => id !== recId));
-    }
+    if (!recId || statuses[recId] || loading) return;
+    onStatusChange(recId, status);
+    setExportError('');
   };
 
-  const handleApplyAll = async () => {
-    const seen = new Set(appliedIds);
-    const pending = recommendations.filter((recommendation) => {
+  const handleApproveAll = () => {
+    if (loading || !canApplyAll) return;
+    recommendations.forEach((recommendation) => {
       const recId = getRecommendationId(recommendation);
-      if (seen.has(recId)) return false;
-      seen.add(recId);
-      return Boolean(recId);
+      if (recId && !statuses[recId]) onStatusChange(recId, 'applied');
     });
-    if (pending.length === 0 || applyingAll || applyingIds.length > 0 || loading || !canApplyAll) {
-      return;
-    }
-
-    setApplyError('');
-    setApplyingAll(true);
-    try {
-      for (const recommendation of pending) {
-        const applied = await handleApply(recommendation);
-        if (!applied) break;
-      }
-    } finally {
-      setApplyingAll(false);
-    }
-  };
-
-  const toFriendlyExportError = (error) => {
-    const status = error?.response?.status;
-    const message = String(error?.message || '').toLowerCase();
-
-    if (!navigator.onLine || message.includes('network error') || message.includes('failed to fetch')) {
-      return 'No internet connection. Please check your connection and try again.';
-    }
-    if (status === 404) {
-      return 'Export service is not available right now. Please refresh and try again.';
-    }
-    if (status === 500) {
-      return 'Something went wrong while exporting. Please try again in a moment.';
-    }
-    if (message.includes('no recommendations')) {
-      return 'No recommendations to export yet. Please upload a file and run Analyze first.';
-    }
-    return 'Export failed, try again.';
   };
 
   const downloadCsv = (rows, filename) => {
-    const csv = toCsvString(rows);
+    const csv = toCsvString(rows, RECOMMENDATION_EXPORT_HEADERS);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -262,50 +128,26 @@ export default function RecommendationsSection({
     window.URL.revokeObjectURL(url);
   };
 
-  const handleExport = async (status = 'all') => {
+  const handleExport = () => {
     setExportError('');
-    setExporting(status);
+    if (statusCounts.approved === 0) {
+      setExportError('Approve at least 1 recommendation to export.');
+      return;
+    }
+
     const date = new Date().toISOString().slice(0, 10);
     const filename = `marketing-recommendations-${date}.csv`;
 
     try {
-      // Prefer backend export, but fall back to local CSV from displayed recommendations.
-      const response = await exportRecommendations({
-        format: 'csv',
-        status,
-        userId: USER_ID,
-      });
-
-      const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Export backend failed, falling back to local CSV:', error);
-
-      const localRows = mapRecommendationsToExportRows(
-        recommendations || [],
-        appliedIds,
-        status,
-        new Date().toISOString(),
-      );
-      if (localRows.length === 0) {
-        if (status === 'applied') {
-          setExportError('No applied recommendations to export yet. Apply a recommendation first.');
-        } else {
-          setExportError('No recommendations to export yet. Please upload a file and run Analyze first.');
-        }
+      const rows = mapRecommendationsToExportRows(recommendations, statuses, channelData);
+      if (rows.length === 0) {
+        setExportError('No recommendations are available to export.');
         return;
       }
-
-      downloadCsv(localRows, filename);
-    } finally {
-      setExporting('');
+      downloadCsv(rows, filename);
+    } catch (error) {
+      console.error('Recommendation export failed:', error);
+      setExportError('Export failed, try again.');
     }
   };
 
@@ -325,30 +167,20 @@ export default function RecommendationsSection({
           <button
             type="button"
             className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text transition-colors hover:bg-background sm:text-sm"
-            onClick={() => handleExport('all')}
-            disabled={Boolean(exporting) || loading}
+            onClick={handleExport}
+            disabled={loading}
           >
             <Download size={16} className="text-primary" />
-            {exporting === 'all' ? 'Exporting...' : 'Export CSV'}
+            Export CSV
           </button>
           <button
             type="button"
             className="btn-primary h-10 whitespace-nowrap px-4"
-            onClick={handleApplyAll}
-            disabled={
-              loading ||
-              applyingAll ||
-              applyingIds.length > 0 ||
-              !canApplyAll ||
-              !hasPendingRecommendations
-            }
+            onClick={handleApproveAll}
+            disabled={loading || !canApplyAll || !hasPendingRecommendations}
           >
             <Sparkles size={16} />
-            {applyingAll
-              ? 'Applying...'
-              : allRecommendationsApplied
-                ? 'All Recommendations Applied'
-                : 'Apply AI Recommendations'}
+            {allRecommendationsReviewed ? 'All Recommendations Reviewed' : 'Approve All Pending'}
           </button>
         </div>
       </header>
@@ -361,14 +193,7 @@ export default function RecommendationsSection({
 
       {exportError && (
         <div className="rounded-xl border border-error/20 bg-error/5 px-4 py-3 text-sm text-error">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <span>{exportError}</span>
-            {exportError.toLowerCase().includes('upload a file') && (
-              <button type="button" className="btn-secondary w-full sm:w-auto" onClick={onStartOver}>
-                Upload File
-              </button>
-            )}
-          </div>
+          {exportError}
         </div>
       )}
 
@@ -376,6 +201,18 @@ export default function RecommendationsSection({
         <div className="card p-10 text-center text-sm text-muted">Loading recommendations...</div>
       ) : (
         <>
+          <div
+            role="status"
+            aria-label="Recommendation status summary"
+            data-testid="recommendation-summary"
+            className="card flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 text-sm font-medium text-text"
+          >
+            <span>Total: {recommendations.length}</span>
+            <span>Approved: {statusCounts.approved}</span>
+            <span>Rejected: {statusCounts.rejected}</span>
+            <span>Pending: {statusCounts.pending}</span>
+          </div>
+
           <div className="card flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
             <div className="flex items-start gap-4">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -399,45 +236,28 @@ export default function RecommendationsSection({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              {filters.map((filter) => {
-                const isActive = activeFilter === filter;
-                return (
-                  <button
-                    key={filter}
-                    type="button"
-                    onClick={() => setActiveFilter(filter)}
-                    className={[
-                      'rounded-full border px-4 py-2 text-sm font-semibold transition-all duration-150',
-                      isActive
-                        ? 'border-primary bg-primary text-white'
-                        : 'border-border bg-white text-muted hover:border-primary/30 hover:text-text',
-                    ].join(' ')}
-                  >
-                    {filter}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              className="btn-secondary w-full sm:w-auto"
-              onClick={() => handleExport('applied')}
-              disabled={Boolean(exporting)}
-            >
-              <Download size={16} />
-              {exporting === 'applied' ? 'Exporting...' : 'Export Applied Only'}
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {filters.map((filter) => {
+              const isActive = activeFilter === filter;
+              return (
+                <button
+                  key={filter}
+                  type="button"
+                  onClick={() => setActiveFilter(filter)}
+                  className={[
+                    'rounded-full border px-4 py-2 text-sm font-semibold transition-all duration-150',
+                    isActive
+                      ? 'border-primary bg-primary text-white'
+                      : 'border-border bg-white text-muted hover:border-primary/30 hover:text-text',
+                  ].join(' ')}
+                >
+                  {filter}
+                </button>
+              );
+            })}
           </div>
 
-      {applyError && (
-        <div className="rounded-xl border border-error/20 bg-error/5 px-4 py-3 text-sm text-error">
-          {applyError}
-        </div>
-      )}
-
-      <div className="space-y-3">
+          <div className="space-y-3">
         {filtered.length === 0 ? (
           <div
             role="status"
@@ -466,7 +286,10 @@ export default function RecommendationsSection({
         ) : filtered.map((item, index) => {
           const ChannelIcon = channelIcons[item.channel] || Megaphone;
           const recId = getRecommendationId(item);
-          const isApplied = appliedIds.includes(recId);
+          const status = statuses[recId] || 'pending';
+          const isApplied = status === 'applied';
+          const isRejected = status === 'rejected';
+          const statusLabel = isApplied ? 'Applied' : isRejected ? 'Rejected' : 'Pending';
           const channelMetrics = channelData.find(
             (channel) => channel.channel?.toLowerCase() === item.channel?.toLowerCase(),
           );
@@ -497,8 +320,12 @@ export default function RecommendationsSection({
             <article
               key={item.id}
               className={[
-                'card fade-in grid grid-cols-[40px_minmax(0,1fr)] gap-x-3 gap-y-3 rounded-[10px] p-4 transition-all duration-200 lg:grid-cols-[36px_minmax(0,1fr)_92px] lg:gap-x-[14px] lg:gap-y-1 lg:px-[18px] lg:py-4',
-                isApplied ? 'border-success/30 bg-success/5' : 'bg-white',
+                'card fade-in grid grid-cols-[40px_minmax(0,1fr)] gap-x-3 gap-y-3 rounded-[10px] p-4 transition-all duration-200 lg:grid-cols-[36px_minmax(0,1fr)_180px] lg:gap-x-[14px] lg:gap-y-1 lg:px-[18px] lg:py-4',
+                isApplied
+                  ? 'border-success/30 bg-success/5'
+                  : isRejected
+                    ? 'border-error/30 bg-error/5'
+                    : 'bg-white',
               ].join(' ')}
               style={{ animationDelay: `${index * 50}ms` }}
             >
@@ -511,6 +338,18 @@ export default function RecommendationsSection({
                   <h3 className="text-base font-bold leading-5 text-text">{item.title}</h3>
                   <span className="rounded-md border border-border bg-background px-2 py-0.5 text-xs font-medium text-muted">
                     {item.channel}
+                  </span>
+                  <span
+                    className={[
+                      'rounded-md border px-2 py-0.5 text-xs font-semibold',
+                      isApplied
+                        ? 'border-success/30 bg-success/10 text-success'
+                        : isRejected
+                          ? 'border-error/30 bg-error/10 text-error'
+                          : 'border-border bg-background text-muted',
+                    ].join(' ')}
+                  >
+                    {statusLabel}
                   </span>
                 </div>
 
@@ -573,20 +412,35 @@ export default function RecommendationsSection({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleApply(item)}
-                  disabled={isApplied || applyingAll || applyingIds.includes(recId)}
-                  className={[
-                    'inline-flex min-w-[90px] items-center justify-center gap-1 rounded-lg border px-3 py-1 text-sm font-semibold transition-all duration-150',
-                    isApplied
-                      ? 'border-success/30 bg-success/10 text-success'
-                      : 'border-primary/40 bg-white text-primary hover:bg-primary/5 hover:shadow-sm',
-                  ].join(' ')}
-                >
-                  {isApplied ? <Check size={14} /> : null}
-                  {isApplied ? 'Applied' : applyingIds.includes(recId) ? 'Applying...' : 'Apply'}
-                </button>
+                <div className="flex w-full flex-wrap gap-2 lg:flex-col lg:items-end">
+                  <button
+                    type="button"
+                    onClick={() => handleStatusChange(item, 'applied')}
+                    disabled={status !== 'pending' || loading}
+                    className={[
+                      'inline-flex min-w-[90px] items-center justify-center gap-1 rounded-lg border px-3 py-1 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-70',
+                      isApplied
+                        ? 'border-success/30 bg-success/10 text-success'
+                        : 'border-primary/40 bg-white text-primary hover:bg-primary/5 hover:shadow-sm',
+                    ].join(' ')}
+                  >
+                    {isApplied ? <Check size={14} /> : null}
+                    {isApplied ? 'Applied' : 'Approve'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStatusChange(item, 'rejected')}
+                    disabled={status !== 'pending' || loading}
+                    className={[
+                      'inline-flex min-w-[90px] items-center justify-center gap-1 rounded-lg border px-3 py-1 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-70',
+                      isRejected
+                        ? 'border-error/30 bg-error/10 text-error'
+                        : 'border-border bg-white text-muted hover:bg-background',
+                    ].join(' ')}
+                  >
+                    {isRejected ? 'Rejected' : 'Reject'}
+                  </button>
+                </div>
               </div>
 
               {reason && (
@@ -606,9 +460,9 @@ export default function RecommendationsSection({
         </button>
         <button type="button" className="btn-primary w-full sm:w-auto" onClick={onStartOver}>
           <RotateCcw size={18} />
-          New Upload / Clear
+          Start New Analysis
         </button>
-          </div>
+      </div>
         </>
       )}
     </div>

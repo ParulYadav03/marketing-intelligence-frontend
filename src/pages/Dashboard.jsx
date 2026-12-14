@@ -7,7 +7,7 @@ import RecommendationsSection from '../components/RecommendationsSection';
 import StepIndicator from '../components/StepIndicator';
 import UploadSection from '../components/UploadSection';
 import { toCsvString } from '../utils/csvExport';
-import { getDateRange } from '../utils/formatters';
+import { formatExportDate, getDateRange } from '../utils/formatters';
 import {
   aggregateInsightsCsvRows,
   normalizeDateValue,
@@ -303,7 +303,12 @@ function summarizeTrend(trend, fallback = null) {
   };
 }
 
-export default function Dashboard({ routeStep = 1 }) {
+export default function Dashboard({
+  routeStep = 1,
+  recommendationStatusesByScope = {},
+  onRecommendationStatusChange = () => {},
+  onClearRecommendationStatuses = () => {},
+}) {
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -368,9 +373,19 @@ export default function Dashboard({ routeStep = 1 }) {
 
     let cancelled = false;
     const restore = async () => {
+      const local = getStoredAnalysis();
+      if (isValidAnalysis(local)) {
+        if (!cancelled) {
+          setAnalysisRaw(local);
+          setInsights(normalizeInsights(local));
+          setRestoring(false);
+        }
+        return;
+      }
+
       setRestoring(true);
       try {
-        // Prefer Supabase (source of truth)
+        // Use Supabase only when no valid browser cache is available.
         if (isSupabaseConfigured) {
           try {
             const dbRow = await getLatestAnalysisFromDb(USER_ID);
@@ -399,12 +414,12 @@ export default function Dashboard({ routeStep = 1 }) {
           console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
         }
 
-        // Cache fallback
-        const local = getStoredAnalysis();
-        if (isValidAnalysis(local)) {
+        // Check the cache again in case it was written while the database request was pending.
+        const cached = getStoredAnalysis();
+        if (isValidAnalysis(cached)) {
           if (!cancelled) {
-            setAnalysisRaw(local);
-            setInsights(normalizeInsights(local));
+            setAnalysisRaw(cached);
+            setInsights(normalizeInsights(cached));
           }
           return;
         }
@@ -515,6 +530,7 @@ export default function Dashboard({ routeStep = 1 }) {
       };
       console.log('Analyze result (dashboard):', analysisResult);
 
+      onClearRecommendationStatuses();
       const normalizedInsights = normalizeInsights(analysisResult);
       setAnalysisRaw(analysisResult);
       setInsights(normalizedInsights);
@@ -582,6 +598,7 @@ export default function Dashboard({ routeStep = 1 }) {
         client_analysis_id: createAnalysisScopeId(),
       };
       console.log('Sample insights result:', sampleResult);
+      onClearRecommendationStatuses();
       const normalizedInsights = normalizeInsights(sampleResult);
 
       setAnalysisRaw(sampleResult);
@@ -631,6 +648,7 @@ export default function Dashboard({ routeStep = 1 }) {
   };
 
   const handleStartOver = () => {
+    onClearRecommendationStatuses();
     setSelectedFile(null);
     setFileContent('');
     setUploadError('');
@@ -648,6 +666,13 @@ export default function Dashboard({ routeStep = 1 }) {
     localStorage.removeItem(LAST_ANALYSIS_KEY);
     localStorage.removeItem('lastAnalysis');
     localStorage.removeItem('lastInsights');
+    Object.keys(localStorage)
+      .filter(
+        (key) =>
+          key === 'appliedRecommendations:demo-user' ||
+          key.startsWith('appliedRecommendations:demo-user:'),
+      )
+      .forEach((key) => localStorage.removeItem(key));
     navigate('/');
   };
 
@@ -706,7 +731,7 @@ export default function Dashboard({ routeStep = 1 }) {
     !useCsvData && !isFullDateRange
       ? 'Channel-level data is not available for this selected date range.'
       : 'No channel revenue data is available for this analysis.';
-  const isInsightsHeader = activeStep === 2 && hasAnalysis;
+  const isInsightsHeader = activeStep === 2;
   const isUploadHeader = activeStep === 1;
   const isRecommendationsHeader = activeStep === 3 && hasAnalysis;
 
@@ -762,7 +787,13 @@ export default function Dashboard({ routeStep = 1 }) {
     let rows;
     if (hasCsvContent) {
       headers = parsedCsv.headers;
-      rows = filterByDateRange(parsedCsv.rows, activeDateRange).map((row) => row.raw);
+      const dateHeader = headers.find(
+        (header) => String(header).replace(/[^a-z0-9]/gi, '').toLowerCase() === 'date',
+      );
+      rows = filterByDateRange(parsedCsv.rows, activeDateRange).map((row) => ({
+        ...row.raw,
+        [dateHeader]: formatExportDate(row.date),
+      }));
     } else {
       headers = [
         'Record Type',
@@ -779,7 +810,7 @@ export default function Dashboard({ routeStep = 1 }) {
       rows = [
         ...filteredTrend.map((row) => ({
           'Record Type': 'Daily',
-          Date: row.date,
+          Date: formatExportDate(row.date),
           Spend: row.spend,
           Revenue: row.revenue,
           Clicks: row.clicks,
@@ -1002,7 +1033,8 @@ export default function Dashboard({ routeStep = 1 }) {
               <button
                 type="button"
                 onClick={exportInsights}
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text transition-colors hover:bg-background sm:text-sm"
+                disabled={restoring || !hasAnalysis}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text transition-colors hover:bg-background disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white sm:text-sm"
               >
                 <Download size={16} className="text-primary" />
                 Export
@@ -1121,7 +1153,10 @@ export default function Dashboard({ routeStep = 1 }) {
           ) : (
             <RecommendationsSection
               key={analysisScope}
-              analysisScope={analysisScope}
+              statuses={recommendationStatusesByScope[analysisScope] ?? {}}
+              onStatusChange={(recommendationId, status) =>
+                onRecommendationStatusChange(analysisScope, recommendationId, status)
+              }
               recommendations={displayRecommendations}
               summary={recommendationsSummary}
               channelData={displayInsights.channelData}

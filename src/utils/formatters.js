@@ -38,6 +38,16 @@ function parseIsoDate(value) {
   return date;
 }
 
+export function formatExportDate(value) {
+  const date = parseIsoDate(value);
+  if (!date) return String(value ?? '');
+
+  const year = String(date.getUTCFullYear()).slice(-2);
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${month}/${day}/${year}`;
+}
+
 export function formatChartDate(value) {
   const date = parseIsoDate(value);
   if (!date) return String(value ?? '');

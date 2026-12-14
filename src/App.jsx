@@ -1,8 +1,29 @@
 import { Sparkles } from 'lucide-react';
+import { useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import Dashboard from './pages/Dashboard';
 
 function App() {
+  const [recommendationStatusesByScope, setRecommendationStatusesByScope] = useState({});
+  const updateRecommendationStatus = (analysisScope, recommendationId, status) => {
+    setRecommendationStatusesByScope((previous) => ({
+      ...previous,
+      [analysisScope]: {
+        ...previous[analysisScope],
+        [recommendationId]: status,
+      },
+    }));
+  };
+  const clearRecommendationStatuses = () => setRecommendationStatusesByScope({});
+  const dashboardForStep = (routeStep) => (
+    <Dashboard
+      routeStep={routeStep}
+      recommendationStatusesByScope={recommendationStatusesByScope}
+      onRecommendationStatusChange={updateRecommendationStatus}
+      onClearRecommendationStatuses={clearRecommendationStatuses}
+    />
+  );
+
   return (
     <BrowserRouter>
       <div className="min-h-screen bg-background text-text">
@@ -27,12 +48,12 @@ function App() {
         </header>
 
         <Routes>
-          <Route path="/" element={<Dashboard routeStep={1} />} />
-          <Route path="/upload" element={<Dashboard routeStep={1} />} />
-          <Route path="/dashboard" element={<Dashboard routeStep={1} />} />
-          <Route path="/insights" element={<Dashboard routeStep={2} />} />
-          <Route path="/results" element={<Dashboard routeStep={2} />} />
-          <Route path="/recommendations" element={<Dashboard routeStep={3} />} />
+          <Route path="/" element={dashboardForStep(1)} />
+          <Route path="/upload" element={dashboardForStep(1)} />
+          <Route path="/dashboard" element={dashboardForStep(1)} />
+          <Route path="/insights" element={dashboardForStep(2)} />
+          <Route path="/results" element={dashboardForStep(2)} />
+          <Route path="/recommendations" element={dashboardForStep(3)} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <Sparkles

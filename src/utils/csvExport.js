@@ -1,41 +1,60 @@
-export const EXPORT_HEADERS = [
-  'Title',
-  'Channel',
-  'Priority',
-  'Impact',
-  'Effort',
-  'Why (evidence from data)',
-  'Status',
-  'Applied_Date',
+export const RECOMMENDATION_EXPORT_HEADERS = [
+  'title',
+  'channel',
+  'priority',
+  'status',
+  'spend',
+  'revenue',
+  'roas',
+  'action',
 ];
+
+export const EXPORT_HEADERS = RECOMMENDATION_EXPORT_HEADERS;
+
+function getNumericValue(...values) {
+  const value = values.find((candidate) => candidate !== null && candidate !== undefined && candidate !== '');
+  if (value === undefined) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
 
 export function mapRecommendationsToExportRows(
   recommendations = [],
-  appliedIds = [],
-  statusFilter = 'all',
-  appliedDate = '',
+  statuses = {},
+  channelData = [],
 ) {
-  const appliedSet = new Set((appliedIds || []).map((id) => String(id)));
-
-  const rows = (recommendations || []).map((rec) => {
+  return recommendations.map((rec) => {
     const recId = String(rec.id ?? rec.recommendation_id ?? rec.title ?? '');
-    const isApplied = appliedSet.has(recId);
+    const channel = String(rec.channel || '');
+    const channelMetrics = channelData.find(
+      (item) => item.channel?.toLowerCase() === channel.toLowerCase(),
+    );
+    const spend = getNumericValue(
+      rec.current_spend,
+      rec.currentSpend,
+      rec.spend,
+      channelMetrics?.spend,
+    );
+    const revenue = getNumericValue(
+      rec.current_revenue,
+      rec.currentRevenue,
+      rec.revenue,
+      channelMetrics?.revenue,
+    );
+    const explicitRoas = getNumericValue(rec.roas, rec.ROAS);
+    const status = statuses[recId];
+
     return {
-      Title: rec.title || '',
-      Channel: rec.channel || '',
-      Priority: rec.priority || '',
-      Impact: rec.impact || '',
-      Effort: rec.effort || '',
-      'Why (evidence from data)': rec.reason || rec.why || '',
-      Status: isApplied ? 'Applied' : 'Pending',
-      Applied_Date: isApplied ? appliedDate : '',
+      title: rec.title || '',
+      channel,
+      priority: rec.priority || '',
+      status: status === 'applied' ? 'Applied' : status === 'rejected' ? 'Rejected' : 'Pending',
+      spend: spend ?? '',
+      revenue: revenue ?? '',
+      roas: explicitRoas ?? (spend > 0 && revenue !== null ? revenue / spend : ''),
+      action: rec.action || rec.description || rec.reason || rec.why || '',
     };
   });
-
-  if (statusFilter === 'applied') {
-    return rows.filter((row) => row.Status === 'Applied');
-  }
-  return rows;
 }
 
 function escapeCsv(value) {

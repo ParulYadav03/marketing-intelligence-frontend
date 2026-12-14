@@ -11,11 +11,18 @@ function normalizeHeader(header) {
 export function normalizeDateValue(value) {
   const text = String(value ?? '').trim();
   const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
-  const usMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  const usMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(text);
   const match = isoMatch || usMatch;
   if (!match) return null;
 
-  const year = Number(isoMatch ? match[1] : match[3]);
+  const yearValue = isoMatch ? match[1] : match[3];
+  const shortYear = !isoMatch && yearValue.length === 2;
+  const yearNumber = Number(yearValue);
+  const year = shortYear
+    ? yearNumber >= 50
+      ? 1900 + yearNumber
+      : 2000 + yearNumber
+    : yearNumber;
   const month = Number(isoMatch ? match[2] : match[1]);
   const day = Number(isoMatch ? match[3] : match[2]);
   const date = new Date(Date.UTC(year, month - 1, day));
