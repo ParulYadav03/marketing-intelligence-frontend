@@ -86,6 +86,7 @@ npm run lint
 ```
 
 The frontend tests cover CSV validation/export, the review workflow and summary, route navigation and reset behavior, and analysis restore/loading behavior.
+Frontend tests are organized under `tests/`; backend API tests are under `backend/tests/`.
 
 Run backend tests from the backend repository's `backend` directory:
 

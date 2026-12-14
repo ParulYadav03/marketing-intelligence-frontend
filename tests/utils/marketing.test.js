@@ -3,22 +3,22 @@ import {
   mapRecommendationsToExportRows,
   RECOMMENDATION_EXPORT_HEADERS,
   toCsvString,
-} from './csvExport';
+} from '../../src/utils/csvExport';
 import {
   aggregateInsightsCsvRows,
   normalizeDateValue,
   parseInsightsCsv,
-} from './insightsData';
-import { formatCsvDateAsText, formatExportDate } from './formatters';
-import { validateMarketingCsvColumns, validateMarketingCsvText } from './validation';
-import { getRecommendationStatusLabel, normalizeRecommendationStatus } from './status';
-import { createSampleMarketingCsv } from './sampleMarketingCsv';
-import { REQUIRED_MARKETING_COLUMNS } from './validation';
+} from '../../src/utils/insightsData';
+import { formatCsvDateAsText, formatExportDate } from '../../src/utils/formatters';
+import { validateMarketingCsvColumns, validateMarketingCsvText } from '../../src/utils/validation';
+import { getRecommendationStatusLabel, normalizeRecommendationStatus } from '../../src/utils/status';
+import { createSampleMarketingCsv } from '../../src/utils/sampleMarketingCsv';
+import { REQUIRED_MARKETING_COLUMNS } from '../../src/utils/validation';
 import {
   getAnalysisScope,
   getRecommendationIdsForScope,
   scopeRecommendationId,
-} from './recommendationScope';
+} from '../../src/utils/recommendationScope';
 
 describe('CSV export', () => {
   it('exports all recommendations with session status and grounded metrics', () => {

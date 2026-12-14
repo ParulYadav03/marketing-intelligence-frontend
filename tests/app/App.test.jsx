@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import App from './App';
-import { getRecommendations } from './services/api';
+import App from '../../src/App';
+import { getRecommendations } from '../../src/services/api';
 
-vi.mock('./services/api', () => ({
+vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
   getRecommendations: vi.fn(async () => ({
     recommendations: [
@@ -25,12 +25,12 @@ vi.mock('./services/api', () => ({
   getSampleInsights: vi.fn(),
 }));
 
-vi.mock('./services/supabase', () => ({
+vi.mock('../../src/services/supabase', () => ({
   isSupabaseConfigured: false,
   supabase: null,
 }));
 
-vi.mock('./services/supabaseDb', () => ({
+vi.mock('../../src/services/supabaseDb', () => ({
   getLatestAnalysisFromDb: vi.fn(() => new Promise(() => {})),
   saveAnalysisToDb: vi.fn(),
 }));

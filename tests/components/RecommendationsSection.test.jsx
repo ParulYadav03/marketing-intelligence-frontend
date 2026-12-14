@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import RecommendationsSection from './RecommendationsSection';
+import RecommendationsSection from '../../src/components/RecommendationsSection';
 
 const recommendations = [
   {

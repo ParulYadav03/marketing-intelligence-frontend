@@ -3,15 +3,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import Dashboard from './Dashboard';
-import { getLatestAnalysisFromDb } from '../services/supabaseDb';
+import Dashboard from '../../src/pages/Dashboard';
+import { getLatestAnalysisFromDb } from '../../src/services/supabaseDb';
 
-vi.mock('../services/supabase', () => ({
+vi.mock('../../src/services/supabase', () => ({
   isSupabaseConfigured: true,
   supabase: null,
 }));
 
-vi.mock('../services/supabaseDb', () => ({
+vi.mock('../../src/services/supabaseDb', () => ({
   getLatestAnalysisFromDb: vi.fn(() => new Promise(() => {})),
   saveAnalysisToDb: vi.fn(),
   getAppliedRecommendationIdsFromDb: vi.fn(),
