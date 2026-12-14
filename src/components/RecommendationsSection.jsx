@@ -393,7 +393,7 @@ export default function RecommendationsSection({
             </div>
             <div className="rounded-2xl border border-success/20 bg-success/5 px-4 py-3">
               <p className="text-xs font-medium uppercase tracking-[0.08em] text-muted">
-                Estimated Impact
+                Impact guidance
               </p>
               <p className="mt-1 text-lg font-bold text-success">{estimatedImpact}</p>
             </div>

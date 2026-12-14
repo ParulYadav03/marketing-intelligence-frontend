@@ -27,7 +27,6 @@ import {
   saveAnalysisToDb,
 } from '../services/supabaseDb';
 import { isSupabaseConfigured } from '../services/supabase';
-import { mockRecommendations } from '../utils/mockData';
 
 const STEP_COPY = {
   1: {
@@ -269,8 +268,10 @@ function normalizeInsights(payload) {
 
 function normalizeRecommendations(payload) {
   const list = payload?.recommendations ?? payload?.data ?? payload;
-  if (Array.isArray(list) && list.length > 0) return list;
-  return mockRecommendations;
+  if (!Array.isArray(list)) {
+    throw new Error('AI did not return a valid recommendations list.');
+  }
+  return list;
 }
 
 function formatDateRangeLabel(range) {
@@ -467,7 +468,7 @@ export default function Dashboard({ routeStep = 1 }) {
         if (!cancelled) {
           setRecommendations([]);
           setRecommendationsSummary(null);
-          setUploadError(error.message || 'Failed to load recommendations.');
+          setUploadError('AI is unavailable, please try again.');
         }
       } finally {
         if (!cancelled) setLoadingRecommendations(false);
@@ -671,7 +672,7 @@ export default function Dashboard({ routeStep = 1 }) {
 
   const step = STEP_COPY[activeStep] || STEP_COPY[1];
   const displayInsights = insights || normalizeInsights({});
-  const displayRecommendations = recommendations.length > 0 ? recommendations : mockRecommendations;
+  const displayRecommendations = recommendations;
   const analysisScope = getAnalysisScope(analysisRaw);
   const parsedCsv = useMemo(() => parseInsightsCsv(fileContent), [fileContent]);
   const hasCsvContent = Boolean(fileContent.trim());

@@ -78,6 +78,10 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
+Copy the backend `.env.example` to `.env` and set `GEMINI_API_KEY` before starting the API.
+Recommendation generation requires this key and returns a friendly error if the AI service
+is unavailable; it does not substitute static recommendations.
+
 Backend health check:
 - `http://localhost:8000/health`
 
