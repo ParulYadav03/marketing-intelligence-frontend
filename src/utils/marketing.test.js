@@ -3,6 +3,8 @@ import { mapRecommendationsToExportRows, toCsvString } from './csvExport';
 import { aggregateInsightsCsvRows, normalizeDateValue, parseInsightsCsv } from './insightsData';
 import { validateMarketingCsvColumns, validateMarketingCsvText } from './validation';
 import { getRecommendationStatusLabel, normalizeRecommendationStatus } from './status';
+import { createSampleMarketingCsv } from './sampleMarketingCsv';
+import { REQUIRED_MARKETING_COLUMNS } from './validation';
 import {
   getAnalysisScope,
   getRecommendationIdsForScope,
@@ -65,6 +67,17 @@ describe('Insights CSV data', () => {
 });
 
 describe('File validation', () => {
+  it('creates a downloadable sample with every required marketing column', () => {
+    const sampleCsv = createSampleMarketingCsv();
+    const headers = sampleCsv.split(/\r?\n/, 1)[0].split(',');
+    const parsed = parseInsightsCsv(sampleCsv);
+
+    expect(headers).toEqual(REQUIRED_MARKETING_COLUMNS);
+    expect(validateMarketingCsvText(sampleCsv).isValid).toBe(true);
+    expect(parsed.error).toBeNull();
+    expect(parsed.rows).toHaveLength(3);
+  });
+
   it('fails for missing marketing columns and passes for valid columns', () => {
     const invalid = validateMarketingCsvColumns(['name', 'email', 'salary']);
     expect(invalid.isValid).toBe(false);

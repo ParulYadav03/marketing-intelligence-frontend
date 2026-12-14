@@ -119,12 +119,12 @@ You can use the built-in sample from the app:
 
 ### Expected marketing CSV columns
 ```csv
-date,campaign,channel,spend,clicks,conversions,revenue
+date,campaign,channel,spend,revenue,clicks,conversions,impressions
 ```
 
 Example row:
 ```csv
-2026-04-01,Spring Sale,Meta Ads,1200,3400,120,5400
+2026-04-01,Spring Sale,Meta Ads,1200,5400,3400,120,42000
 ```
 
 If required columns are missing, the app shows a friendly validation message and disables Analyze until a valid file is uploaded.

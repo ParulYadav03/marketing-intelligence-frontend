@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import ErrorBanner from './ErrorBanner';
+import { REQUIRED_MARKETING_COLUMNS } from '../utils/validation';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
@@ -135,7 +136,10 @@ export default function UploadSection({
         </div>
 
         <p className="mt-4 text-center text-xs text-muted">
-          Required columns: Date, Campaign, Channel, Spend, Revenue, Conversions
+          Required columns:{' '}
+          {REQUIRED_MARKETING_COLUMNS.map(
+            (column) => column.charAt(0).toUpperCase() + column.slice(1),
+          ).join(', ')}
         </p>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm text-muted">

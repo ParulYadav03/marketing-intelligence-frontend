@@ -13,6 +13,7 @@ import {
   normalizeDateValue,
   parseInsightsCsv,
 } from '../utils/insightsData';
+import { createSampleMarketingCsv } from '../utils/sampleMarketingCsv';
 import {
   createAnalysisScopeId,
   getAnalysisScope,
@@ -60,13 +61,7 @@ function safeParse(json) {
 }
 
 function downloadSampleCsv() {
-  const content = [
-    'date,campaign,channel,spend,clicks,conversions,revenue',
-    '2026-04-01,Spring Sale,Meta Ads,1200,3400,120,5400',
-    '2026-04-02,Spring Sale,Google Ads,950,2800,95,4300',
-    '2026-04-03,Brand Search,Google Ads,600,1900,70,3200',
-  ].join('\n');
-
+  const content = createSampleMarketingCsv();
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
