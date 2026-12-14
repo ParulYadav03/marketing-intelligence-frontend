@@ -210,7 +210,7 @@ export default function UploadSection({
             onClick={onAnalyze}
             disabled={loading || !selectedFile || fileInvalid}
           >
-            {loading ? 'Analyzing...' : 'Analyze with AI'}
+            {loading ? 'Analyzing...' : 'Analyze Campaign Data'}
             {!loading && <ArrowRight size={18} />}
           </button>
         </div>

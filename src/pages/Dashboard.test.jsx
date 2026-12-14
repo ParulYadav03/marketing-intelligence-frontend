@@ -67,6 +67,7 @@ describe('Dashboard upload route', () => {
     );
 
     expect(screen.getByText('Upload your marketing data')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Analyze Campaign Data' })).toBeTruthy();
     expect(screen.getByTestId('current-path').textContent).toBe('/');
     expect(screen.queryByText('Saved results')).toBeNull();
     expect(screen.queryByText('Completed')).toBeNull();
