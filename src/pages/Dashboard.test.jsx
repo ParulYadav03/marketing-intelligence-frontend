@@ -136,4 +136,27 @@ describe('Dashboard upload route', () => {
     expect(screen.getByText('Loading analysis...')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Export' }).disabled).toBe(true);
   });
+
+  it('blocks analysis when a CSV contains invalid numeric values', async () => {
+    const csv =
+      'date,campaign,channel,spend,revenue,clicks,conversions,impressions\n' +
+      '2026-04-01,Spring,Meta,not-a-number,200,10,2,1000';
+    const file = new File([csv], 'invalid-metrics.csv', { type: 'text/csv' });
+    Object.defineProperty(file, 'text', { value: async () => csv });
+    const { container } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<Dashboard routeStep={1} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(container.querySelector('input[type="file"]'), {
+      target: { files: [file] },
+    });
+
+    expect(await screen.findByText('Cannot analyze - Invalid marketing file')).toBeTruthy();
+    expect(screen.getByText(/spend at row 2/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Analyze Campaign Data' }).disabled).toBe(true);
+  });
 });

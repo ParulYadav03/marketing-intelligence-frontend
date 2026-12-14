@@ -74,12 +74,27 @@ describe('Insights CSV data', () => {
 
   it('reports CSV rows whose dates cannot be filtered', () => {
     const parsed = parseInsightsCsv(
-      'date,campaign,channel,spend,revenue\nnot-a-date,Spring,Meta,100,200',
+      'date,campaign,channel,spend,revenue,clicks,conversions,impressions\n' +
+        'not-a-date,Spring,Meta,100,200,10,2,1000',
     );
 
     expect(parsed.rows).toHaveLength(0);
     expect(parsed.error).toContain('1 row');
     expect(parsed.error).toContain('Date column');
+  });
+
+  it('rejects blank, non-numeric, and negative metric values with row details', () => {
+    const parsed = parseInsightsCsv(
+      'date,campaign,channel,spend,revenue,clicks,conversions,impressions\n' +
+        '2026-04-01,Spring,Meta,not-a-number,200,10,2,1000\n' +
+        '2026-04-02,Spring,Meta,100,,10,2,1000\n' +
+        '2026-04-03,Spring,Meta,100,200,-1,2,1000',
+    );
+
+    expect(parsed.invalidNumericRows).toBe(3);
+    expect(parsed.error).toContain('spend at row 2');
+    expect(parsed.error).toContain('revenue at row 3');
+    expect(parsed.error).toContain('clicks at row 4');
   });
 });
 

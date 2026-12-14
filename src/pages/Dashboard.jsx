@@ -486,7 +486,12 @@ export default function Dashboard({
 
     try {
       const content = await file.text();
+      const validation = parseInsightsCsv(content);
       setFileContent(content);
+      if (validation.error) {
+        setFileInvalid(true);
+        setUploadError(validation.error);
+      }
       // Save uploaded file in browser-local storage only (not Supabase/global state).
       localStorage.setItem(
         UPLOAD_STORAGE_KEY,
@@ -517,6 +522,13 @@ export default function Dashboard({
 
     if (!selectedFile || selectedFile.size === 0 || !fileContent) {
       setUploadError('File is empty. Please upload again.');
+      return;
+    }
+
+    const validation = parseInsightsCsv(fileContent);
+    if (validation.error) {
+      setFileInvalid(true);
+      setUploadError(validation.error);
       return;
     }
 

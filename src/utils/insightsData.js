@@ -1,4 +1,7 @@
 import Papa from 'papaparse';
+import { REQUIRED_MARKETING_COLUMNS } from './validation';
+
+const NUMERIC_COLUMNS = ['spend', 'revenue', 'clicks', 'conversions', 'impressions'];
 
 function normalizeHeader(header) {
   return String(header ?? '')
@@ -37,32 +40,47 @@ export function normalizeDateValue(value) {
 }
 
 function numericValue(value) {
-  if (value === null || value === undefined || String(value).trim() === '') return null;
-  const parsed = Number(String(value).replace(/[$,\s]/g, ''));
-  return Number.isFinite(parsed) ? parsed : null;
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 export function parseInsightsCsv(csvText) {
   if (!String(csvText ?? '').trim()) {
-    return { headers: [], rows: [], error: null, invalidDateRows: 0 };
+    return { headers: [], rows: [], error: 'The CSV file is empty.', invalidDateRows: 0, invalidNumericRows: 0 };
   }
 
   const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: 'greedy' });
   const headers = parsed.meta.fields ?? [];
   const fieldByName = new Map(headers.map((field) => [normalizeHeader(field), field]));
   const getField = (row, name) => row[fieldByName.get(name)] ?? '';
-  if (!fieldByName.has('date')) {
+  const missingColumns = REQUIRED_MARKETING_COLUMNS.filter(
+    (column) => !fieldByName.has(normalizeHeader(column)),
+  );
+  if (missingColumns.length > 0) {
     return {
       headers,
       rows: [],
-      error: 'The uploaded CSV does not have a readable Date column.',
+      error: `Missing required columns: ${missingColumns.join(', ')}.`,
       invalidDateRows: 0,
+      invalidNumericRows: 0,
     };
   }
 
   let invalidDateRows = 0;
-  const rows = parsed.data.flatMap((row) => {
+  const invalidNumericCells = [];
+  const rows = parsed.data.flatMap((row, rowIndex) => {
     const date = normalizeDateValue(getField(row, 'date'));
+    const metrics = Object.fromEntries(
+      NUMERIC_COLUMNS.map((column) => [column, numericValue(getField(row, column))]),
+    );
+    NUMERIC_COLUMNS.forEach((column) => {
+      if (metrics[column] === null) {
+        invalidNumericCells.push({ column, row: rowIndex + 2 });
+      }
+    });
+
     if (!date) {
       if (Object.values(row).some((value) => String(value ?? '').trim())) invalidDateRows += 1;
       return [];
@@ -72,25 +90,42 @@ export function parseInsightsCsv(csvText) {
       {
         date,
         channel: String(getField(row, 'channel') || 'Unknown').trim(),
-        spend: numericValue(getField(row, 'spend')),
-        revenue: numericValue(getField(row, 'revenue')),
-        clicks: numericValue(getField(row, 'clicks')),
-        impressions: numericValue(getField(row, 'impressions')),
-        conversions: numericValue(getField(row, 'conversions')),
+        ...metrics,
         raw: row,
       },
     ];
   });
 
+  const errors = [];
+  if (parsed.errors.length) {
+    errors.push('Some rows in the uploaded CSV could not be read. Please check the file and upload it again.');
+  }
+  if (invalidDateRows > 0) {
+    errors.push(
+      `${invalidDateRows} row${invalidDateRows === 1 ? '' : 's'} in your CSV have a missing or invalid date. Please check the Date column.`,
+    );
+  }
+  if (invalidNumericCells.length > 0) {
+    const details = invalidNumericCells
+      .slice(0, 5)
+      .map(({ column, row }) => `${column} at row ${row}`)
+      .join('; ');
+    const remaining = invalidNumericCells.length - 5;
+    errors.push(
+      `Invalid numeric data: ${details}${remaining > 0 ? `; and ${remaining} more` : ''}. ` +
+        'Use finite, non-negative numbers; blank or non-numeric values are not allowed.',
+    );
+  }
+  if (parsed.data.length === 0 && errors.length === 0) {
+    errors.push('The CSV file must contain at least one data row.');
+  }
+
   return {
     headers,
     rows,
-    error: parsed.errors.length
-      ? 'Some rows in the uploaded CSV could not be read. Please check the file and upload it again.'
-      : invalidDateRows > 0
-        ? `${invalidDateRows} row${invalidDateRows === 1 ? '' : 's'} in the uploaded CSV have a missing or invalid date. Please check the Date column.`
-        : null,
+    error: errors.length > 0 ? errors.join(' ') : null,
     invalidDateRows,
+    invalidNumericRows: new Set(invalidNumericCells.map(({ row }) => row)).size,
   };
 }
 

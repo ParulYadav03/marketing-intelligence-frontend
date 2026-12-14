@@ -1,142 +1,98 @@
-# AI Marketing Intelligence Agent (Frontend)
+# AI Marketing Intelligence Agent
 
-React + Vite frontend for the **AI Marketing Intelligence Agent**.  
-It provides a guided flow to upload marketing CSV data, view insights, get AI recommendations, and export recommendations.
+The application accepts a synthetic marketing CSV, calculates campaign performance metrics, visualizes trends, and uses Gemini to generate data-grounded recommendations.
 
-## Features
+## What the app does
 
-- **Guided 3-step flow**: Upload → Insights → Recommendations
-- **CSV upload UI** with validation (CSV only, max 5MB) and sample CSV download
-- **AI insights dashboard** (KPIs + charts) from analyzed campaign data
-- **AI recommendations** with priority/impact and apply tracking
-- **Export recommendations CSV** (all / applied only) with `Status` column
-- **SPA routing** (React Router) with Vercel refresh support (`vercel.json`)
-- **Supabase persistence** (uploaded file, analysis, applied recommendation state) with local cache fallback
-- **User-friendly error handling** (invalid file, network/AI failure, export fallback)
+1. **Upload:** select a CSV file (maximum 5 MB).
+2. **Analyze Campaign Data:** calculate KPIs, channel performance, campaign performance, and daily trends. This metrics step is deterministic; it does not call an LLM.
+3. **Recommendations:** the backend sends the calculated metrics to Gemini and validates the generated recommendation response. There is no static recommendation fallback.
+4. **Review and export:** approve, reject, or leave recommendations pending. Export includes all recommendations and their current statuses.
 
-## Tech Stack
+Recommendation decisions are held in React memory for the current app session. They survive navigation between Insights and Recommendations, but are cleared by **Start New Analysis** or a full page reload. They are not restored from Supabase or localStorage.
 
-- React + Vite (JavaScript)
-- Tailwind CSS
-- Recharts
-- Axios
-- React Router DOM
-- Supabase JS
-- Vitest (tests)
+## CSV format and validation
 
-## Project Setup (Frontend)
+Use these headers (case-insensitive):
 
-### 1. Install dependencies
-```bash
-npm install
-```
-
-### 2. Configure environment variables
-Create `.env` in the frontend root (or copy from `.env.example`):
-
-```bash
-VITE_API_URL=https://marketing-intelligence-backend.onrender.com
-
-# Supabase (required for persistence)
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-anon-key
-```
-
-See `.env.example` for the template.
-
-### 3. Run frontend (dev)
-```bash
-npm run dev
-```
-
-App runs on the Vite local URL (usually `http://localhost:5173`).
-
-### 4. Build frontend
-```bash
-npm run build
-```
-
-### 5. Preview production build
-```bash
-npm run preview
-```
-
-## How to Run Backend (API)
-
-This frontend expects the backend API (FastAPI) to be running.
-
-### Backend repo
-- Local path (example): `D:\Desktop\marketingintelligencebackend`
-- GitHub: `https://github.com/ParulYadav03/marketing-intelligence-backend`
-
-### Run backend locally
-```bash
-cd D:\Desktop\marketingintelligencebackend\backend
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-Copy the backend `.env.example` to `.env` and set `GEMINI_API_KEY` before starting the API.
-Recommendation generation requires this key and returns a friendly error if the AI service
-is unavailable; it does not substitute static recommendations.
-
-Backend health check:
-- `http://localhost:8000/health`
-
-If running backend locally, set frontend `.env`:
-```bash
-VITE_API_URL=http://localhost:8000
-```
-
-## How to Run Tests
-
-### Frontend tests (Vitest)
-```bash
-npm test
-```
-
-Current frontend tests cover:
-- CSV export mapping/header (`Status` column)
-- Marketing CSV validation (missing columns)
-- Recommendation status mapping (Applied/Dismissed/Pending)
-
-### Backend tests (Pytest)
-From the backend repo:
-```bash
-cd D:\Desktop\marketingintelligencebackend\backend
-python -m pytest -q
-```
-
-## Sample CSV (How to Use)
-
-You can use the built-in sample from the app:
-1. Open the app
-2. On the Upload step, click **Download Sample CSV**
-3. Upload the downloaded CSV
-4. Click **Analyze with AI**
-
-### Expected marketing CSV columns
 ```csv
 date,campaign,channel,spend,revenue,clicks,conversions,impressions
 ```
 
-Example row:
+Example:
+
 ```csv
-2026-04-01,Spring Sale,Meta Ads,1200,5400,3400,120,42000
+2026-04-01,Spring Sale,Meta,1200,5400,3400,120,42000
 ```
 
-If required columns are missing, the app shows a friendly validation message and disables Analyze until a valid file is uploaded.
+- Every required header must be present, and the CSV must contain at least one data row.
+- Dates must be valid. ISO dates (`YYYY-MM-DD`) are recommended.
+- `spend`, `revenue`, `clicks`, `conversions`, and `impressions` must contain finite, non-negative numbers. Zero is valid; blank, non-numeric, non-finite, and negative values are rejected with row/column details.
+- Invalid files are marked as unable to analyze in the upload screen; the backend independently validates CSV and JSON analysis requests.
 
-## Supabase (Persistence)
+The Upload step has a **View Sample CSV** control for downloading a valid synthetic example.
 
-This app uses Supabase for persistence (uploaded files, analyses, recommendation apply state).
+## Run locally
 
-- SQL schema: `supabase/schema.sql`
-- Run the SQL in Supabase SQL Editor before testing persistence.
+### Frontend
 
-## Notes
+Requirements: Node.js and npm.
 
-- Frontend routes: `/`, `/upload`, `/dashboard`, `/results`, `/insights`, `/recommendations`
-- Vercel SPA rewrite is configured in `vercel.json` to prevent refresh 404s.
+```powershell
+npm install
+Copy-Item .env.example .env
+```
+
+Set `VITE_API_URL` in `.env` to the backend URL. For a local backend, use:
+
+```dotenv
+VITE_API_URL=http://localhost:8000
+```
+
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are optional and used by the existing analysis persistence/restore flow. They are not used to store recommendation review decisions. Never put `GEMINI_API_KEY` in the frontend environment.
+
+Start the app:
+
+```powershell
+npm run dev
+```
+
+Vite prints the local URL, normally `http://localhost:5173`.
+
+### Backend
+
+Use the companion `marketing-intelligence-backend` repository. Its README has standalone environment, setup, run, and test instructions. The backend needs `GEMINI_API_KEY` to generate recommendations.
+
+## Recommendation export
+
+Export is available after at least one recommendation is approved. It includes every recommendation, including rejected and pending items, with these columns:
+
+```text
+title,channel,priority,status,spend,revenue,roas,action
+```
+
+`status` is `Applied`, `Rejected`, or `Pending`. ROAS is calculated from revenue divided by spend when it is not already provided.
+
+## Tests and checks
+
+Run from the frontend repository:
+
+```powershell
+npm test
+npm run build
+npm run lint
+```
+
+The frontend tests cover CSV validation/export, the review workflow and summary, route navigation and reset behavior, and analysis restore/loading behavior.
+
+Run backend tests from the backend repository's `backend` directory:
+
+```powershell
+python -m pytest -q
+```
+
+Backend tests use synthetic data and mocked Gemini responses; they do not require a live API key. A separate live smoke test is needed to demonstrate the configured Gemini integration.
+
+## Synthetic-data demo outline
+
+Upload the valid sample CSV, show the calculated Insights dashboard, continue to Gemini recommendations, review one recommendation as Applied and one as Rejected, leave one Pending, then export the CSV and verify the status column. Also show a deliberately invalid CSV being rejected and use **Start New Analysis** to reset the flow.
