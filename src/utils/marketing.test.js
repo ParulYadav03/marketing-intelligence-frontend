@@ -3,6 +3,11 @@ import { mapRecommendationsToExportRows, toCsvString } from './csvExport';
 import { aggregateInsightsCsvRows, normalizeDateValue, parseInsightsCsv } from './insightsData';
 import { validateMarketingCsvColumns, validateMarketingCsvText } from './validation';
 import { getRecommendationStatusLabel, normalizeRecommendationStatus } from './status';
+import {
+  getAnalysisScope,
+  getRecommendationIdsForScope,
+  scopeRecommendationId,
+} from './recommendationScope';
 
 describe('CSV export', () => {
   it('includes Status header and marks applied rows as Applied', () => {
@@ -81,5 +86,18 @@ describe('Status mapping', () => {
     expect(normalizeRecommendationStatus('dismissed')).toBe('Dismissed');
     expect(normalizeRecommendationStatus('pending')).toBe('Pending');
     expect(normalizeRecommendationStatus('unknown')).toBe('Pending');
+  });
+});
+
+describe('Recommendation analysis scoping', () => {
+  it('only restores applied IDs belonging to the current analysis', () => {
+    const analysisScope = getAnalysisScope({ client_analysis_id: 'analysis-a' });
+    const appliedIds = [
+      scopeRecommendationId(analysisScope, 'rec-1'),
+      scopeRecommendationId('analysis-b', 'rec-1'),
+      'rec-1',
+    ];
+
+    expect(getRecommendationIdsForScope(appliedIds, analysisScope)).toEqual(['rec-1']);
   });
 });

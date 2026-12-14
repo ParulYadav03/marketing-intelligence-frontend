@@ -16,6 +16,10 @@ import {
 } from '../services/supabaseDb';
 import { isSupabaseConfigured } from '../services/supabase';
 import { mapRecommendationsToExportRows, toCsvString } from '../utils/csvExport';
+import {
+  getRecommendationIdsForScope,
+  scopeRecommendationId,
+} from '../utils/recommendationScope';
 
 const filters = ['All', 'High', 'Medium', 'Low'];
 
@@ -88,13 +92,15 @@ export default function RecommendationsSection({
   loading = false,
   canApplyAll = true,
   error = '',
+  analysisScope = 'legacy',
   onStartOver,
   onBack,
 }) {
   const [activeFilter, setActiveFilter] = useState('All');
+  const scopedAppliedCacheKey = `${APPLIED_CACHE_KEY}:${encodeURIComponent(analysisScope)}`;
   const [appliedIds, setAppliedIds] = useState(() => {
     try {
-      const cached = localStorage.getItem(APPLIED_CACHE_KEY);
+      const cached = localStorage.getItem(scopedAppliedCacheKey);
       return cached ? JSON.parse(cached) : [];
     } catch {
       return [];
@@ -120,9 +126,12 @@ export default function RecommendationsSection({
       try {
         const ids = await getAppliedRecommendationIdsFromDb(USER_ID);
         if (!cancelled) {
-          const normalized = normalizeAppliedIds(ids);
+          const normalized = getRecommendationIdsForScope(
+            normalizeAppliedIds(ids),
+            analysisScope,
+          );
           setAppliedIds(normalized);
-          localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(normalized));
+          localStorage.setItem(scopedAppliedCacheKey, JSON.stringify(normalized));
         }
       } catch (error) {
         console.warn('Could not load applied recommendations from Supabase, using cache:', error);
@@ -134,7 +143,7 @@ export default function RecommendationsSection({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [analysisScope, scopedAppliedCacheKey]);
 
   const filtered = useMemo(() => {
     if (activeFilter === 'All') return recommendations;
@@ -159,7 +168,7 @@ export default function RecommendationsSection({
   const cacheApplied = (recId) => {
     setAppliedIds((prev) => {
       const nextIds = [...new Set([...prev, recId])];
-      localStorage.setItem(APPLIED_CACHE_KEY, JSON.stringify(nextIds));
+      localStorage.setItem(scopedAppliedCacheKey, JSON.stringify(nextIds));
       return nextIds;
     });
   };
@@ -180,7 +189,7 @@ export default function RecommendationsSection({
 
       await saveRecommendationStateToDb({
         userId: USER_ID,
-        recommendationId: recId,
+        recommendationId: scopeRecommendationId(analysisScope, recId),
         status: 'applied',
         recommendation: rec,
       });

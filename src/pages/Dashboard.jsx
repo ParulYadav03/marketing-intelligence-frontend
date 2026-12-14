@@ -14,6 +14,10 @@ import {
   parseInsightsCsv,
 } from '../utils/insightsData';
 import {
+  createAnalysisScopeId,
+  getAnalysisScope,
+} from '../utils/recommendationScope';
+import {
   analyzeFile,
   getRecommendations,
   getSampleInsights,
@@ -388,7 +392,16 @@ export default function Dashboard({ routeStep = 1 }) {
         if (isSupabaseConfigured) {
           try {
             const dbRow = await getLatestAnalysisFromDb(USER_ID);
-            const payload = dbRow?.raw_response || dbRow?.insights || dbRow;
+              const restoredPayload = dbRow?.raw_response || dbRow?.insights || dbRow;
+              const payload =
+                restoredPayload &&
+                typeof restoredPayload === 'object' &&
+                !restoredPayload.client_analysis_id
+                  ? {
+                      ...restoredPayload,
+                      client_analysis_id: String(dbRow?.id || getAnalysisScope(restoredPayload)),
+                    }
+                  : restoredPayload;
             if (isValidAnalysis(payload)) {
               if (!cancelled) {
                 setAnalysisRaw(payload);
@@ -514,7 +527,10 @@ export default function Dashboard({ routeStep = 1 }) {
     setFileInvalid(false);
     setLoading(true);
     try {
-      const analysisResult = await analyzeFile(selectedFile, { timeoutMs: 30000 });
+      const analysisResult = {
+        ...(await analyzeFile(selectedFile, { timeoutMs: 30000 })),
+        client_analysis_id: createAnalysisScopeId(),
+      };
       console.log('Analyze result (dashboard):', analysisResult);
 
       const normalizedInsights = normalizeInsights(analysisResult);
@@ -579,7 +595,10 @@ export default function Dashboard({ routeStep = 1 }) {
     setUploadError('');
     setLoading(true);
     try {
-      const sampleResult = await getSampleInsights();
+      const sampleResult = {
+        ...(await getSampleInsights()),
+        client_analysis_id: createAnalysisScopeId(),
+      };
       console.log('Sample insights result:', sampleResult);
       const normalizedInsights = normalizeInsights(sampleResult);
 
@@ -653,6 +672,7 @@ export default function Dashboard({ routeStep = 1 }) {
   const step = STEP_COPY[activeStep] || STEP_COPY[1];
   const displayInsights = insights || normalizeInsights({});
   const displayRecommendations = recommendations.length > 0 ? recommendations : mockRecommendations;
+  const analysisScope = getAnalysisScope(analysisRaw);
   const parsedCsv = useMemo(() => parseInsightsCsv(fileContent), [fileContent]);
   const hasCsvContent = Boolean(fileContent.trim());
   const useCsvData = hasCsvContent && !parsedCsv.error && parsedCsv.rows.length > 0;
@@ -1118,6 +1138,8 @@ export default function Dashboard({ routeStep = 1 }) {
             </div>
           ) : (
             <RecommendationsSection
+              key={analysisScope}
+              analysisScope={analysisScope}
               recommendations={displayRecommendations}
               summary={recommendationsSummary}
               channelData={displayInsights.channelData}
