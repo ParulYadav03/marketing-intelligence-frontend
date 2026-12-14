@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, CalendarDays, Download, FileText, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
 import KpiCards from '../components/KpiCards';
@@ -50,7 +50,6 @@ const STEP_COPY = {
 const USER_ID = 'demo-user';
 const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
 const UPLOAD_STORAGE_KEY = 'marketing_upload';
-const UPLOADED_FILE_KEY = `uploadedFile:${USER_ID}`;
 
 function safeParse(json) {
   try {
@@ -352,7 +351,6 @@ export default function Dashboard({ routeStep = 1 }) {
   const activeStep = routeStep;
   const isRecommendationsStep = activeStep === 3;
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
-  const didInitialRedirect = useRef(false);
 
   const completedSteps = useMemo(() => {
     const done = [];
@@ -360,19 +358,6 @@ export default function Dashboard({ routeStep = 1 }) {
     if (hasAnalysis) done.push(2);
     return done;
   }, [hasAnalysis, selectedFile]);
-
-  // If user lands on upload route after refresh and a VALID completed analysis exists, go to results.
-  // IMPORTANT: Do NOT redirect just because an uploaded file exists. File != Analysis.
-  useEffect(() => {
-    if (activeStep !== 1) return;
-    if (didInitialRedirect.current) return;
-    didInitialRedirect.current = true;
-
-    const stored = getStoredAnalysis();
-    if (isValidAnalysis(stored)) {
-      navigate('/results', { replace: true });
-    }
-  }, [activeStep, navigate]);
 
   // Restore analysis on /results or /recommendations if missing (refresh/direct link).
   // Guard: only show results/recommendations when a VALID analysis exists.
@@ -658,7 +643,7 @@ export default function Dashboard({ routeStep = 1 }) {
     setRecommendationsSummary(null);
     setLoading(false);
     setLoadingRecommendations(false);
-    clearStoredUploadedFile();
+    clearStoredUpload();
     localStorage.removeItem(LAST_ANALYSIS_KEY);
     localStorage.removeItem('lastAnalysis');
     localStorage.removeItem('lastInsights');
