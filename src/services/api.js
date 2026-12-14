@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const ANALYZE_REQUEST_TIMEOUT_MS = 90_000;
 
 const client = axios.create({
   baseURL: API_BASE,
@@ -33,7 +34,7 @@ export async function uploadCSV(file) {
   }
 }
 
-export async function analyzeFile(file, { timeoutMs = 30000 } = {}) {
+export async function analyzeFile(file, { timeoutMs = ANALYZE_REQUEST_TIMEOUT_MS } = {}) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 

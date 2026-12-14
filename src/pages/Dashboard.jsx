@@ -510,7 +510,7 @@ export default function Dashboard({ routeStep = 1 }) {
     setLoading(true);
     try {
       const analysisResult = {
-        ...(await analyzeFile(selectedFile, { timeoutMs: 30000 })),
+        ...(await analyzeFile(selectedFile)),
         client_analysis_id: createAnalysisScopeId(),
       };
       console.log('Analyze result (dashboard):', analysisResult);
