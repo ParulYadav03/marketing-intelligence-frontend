@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, Download, FileText, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
@@ -6,6 +6,13 @@ import KpiCards from '../components/KpiCards';
 import RecommendationsSection from '../components/RecommendationsSection';
 import StepIndicator from '../components/StepIndicator';
 import UploadSection from '../components/UploadSection';
+import { toCsvString } from '../utils/csvExport';
+import { getDateRange } from '../utils/formatters';
+import {
+  aggregateInsightsCsvRows,
+  normalizeDateValue,
+  parseInsightsCsv,
+} from '../utils/insightsData';
 import {
   analyzeFile,
   getRecommendations,
@@ -16,26 +23,23 @@ import {
   saveAnalysisToDb,
 } from '../services/supabaseDb';
 import { isSupabaseConfigured } from '../services/supabase';
-import { mockInsights, mockRecommendations } from '../utils/mockData';
+import { mockRecommendations } from '../utils/mockData';
 
 const STEP_COPY = {
   1: {
-    kicker: 'Step 1 of 3 - Let’s start by uploading your file',
+    kicker: 'Step 1 of 3 • Getting started',
     title: 'Upload your data',
-    description:
-      'Start with a CSV export so we can prepare performance insights for your marketing campaigns.',
+    description: 'Start with a CSV export to prepare campaign insights',
   },
   2: {
     kicker: 'Step 2 of 3 - Here’s what your data is saying',
     title: 'Performance insights',
-    description:
-      'These numbers show how your channels performed and where your money worked best.',
+    description: 'Channel performance and budget efficiency overview',
   },
   3: {
-    kicker: 'Step 3 of 3 - Turn insights into action',
+    kicker: 'Step 3 of 3 • Next actions',
     title: 'Recommendations',
-    description:
-      'Actionable recommendations will appear here after insights are available.',
+    description: 'Actionable AI insights to optimize campaign ROI',
   },
 };
 
@@ -50,6 +54,25 @@ function safeParse(json) {
   } catch {
     return null;
   }
+}
+
+function downloadSampleCsv() {
+  const content = [
+    'date,campaign,channel,spend,clicks,conversions,revenue',
+    '2026-04-01,Spring Sale,Meta Ads,1200,3400,120,5400',
+    '2026-04-02,Spring Sale,Google Ads,950,2800,95,4300',
+    '2026-04-03,Brand Search,Google Ads,600,1900,70,3200',
+  ].join('\n');
+
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'sample-marketing-data.csv';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function getStoredAnalysis() {
@@ -97,21 +120,68 @@ function clearStoredUpload() {
   localStorage.removeItem(UPLOAD_STORAGE_KEY);
 }
 
+function numericOrNull(...values) {
+  const value = values.find((candidate) => candidate !== null && candidate !== undefined && candidate !== '');
+  if (value === undefined) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function sumField(rows, field) {
+  if (rows.length === 0 || rows.some((row) => numericOrNull(row[field]) === null)) return null;
+  return rows.reduce((total, row) => total + numericOrNull(row[field]), 0);
+}
+
+function percentChange(current, previous) {
+  if (current === null || previous === null || previous === 0) return null;
+  return ((current - previous) / Math.abs(previous)) * 100;
+}
+
+function getPeriodComparisons(trend) {
+  if (trend.length < 14) return {};
+
+  const previous = trend.slice(-14, -7);
+  const current = trend.slice(-7);
+  const previousSpend = sumField(previous, 'spend');
+  const currentSpend = sumField(current, 'spend');
+  const previousRevenue = sumField(previous, 'revenue');
+  const currentRevenue = sumField(current, 'revenue');
+  const periodRoi = (spend, revenue) =>
+    spend !== null && revenue !== null && spend !== 0 ? ((revenue - spend) / spend) * 100 : null;
+
+  const comparisons = {
+    totalSpend: percentChange(currentSpend, previousSpend),
+    totalRevenue: percentChange(currentRevenue, previousRevenue),
+    roi: percentChange(
+      periodRoi(currentSpend, currentRevenue),
+      periodRoi(previousSpend, previousRevenue),
+    ),
+  };
+
+  const previousClicks = sumField(previous, 'clicks');
+  const previousImpressions = sumField(previous, 'impressions');
+  const currentClicks = sumField(current, 'clicks');
+  const currentImpressions = sumField(current, 'impressions');
+  if (
+    previousClicks !== null &&
+    previousImpressions !== null &&
+    previousImpressions !== 0 &&
+    currentClicks !== null &&
+    currentImpressions !== null &&
+    currentImpressions !== 0
+  ) {
+    comparisons.ctr = percentChange(
+      (currentClicks / currentImpressions) * 100,
+      (previousClicks / previousImpressions) * 100,
+    );
+  }
+
+  return comparisons;
+}
+
 function normalizeInsights(payload) {
   const src = payload?.insights ?? payload ?? {};
   const raw = src?.kpis ?? src ?? {};
-
-  const kpis = {
-    totalSpend: raw.total_spend ?? raw.totalSpend ?? 0,
-    totalRevenue: raw.total_revenue ?? raw.totalRevenue ?? 0,
-    roi: raw.roi ?? 0,
-    ctr: raw.ctr ?? raw.avg_ctr ?? raw.avgCTR ?? raw.avgCtr ?? 0,
-    cpc: raw.cpc ?? raw.avg_cpc ?? 0,
-    conversions: raw.total_conversions ?? raw.conversions ?? 0,
-    clicks: raw.total_clicks ?? raw.clicks ?? 0,
-    impressions: raw.total_impressions ?? raw.impressions ?? 0,
-    costPerConversion: raw.cost_per_conversion ?? raw.costPerConversion ?? 0,
-  };
 
   const channelSource =
     src.channel_breakdown ??
@@ -124,38 +194,72 @@ function normalizeInsights(payload) {
   const channelData = Array.isArray(channelSource)
     ? channelSource.map((item) => ({
         channel: item.channel ?? item.name ?? 'Unknown',
-        spend: Number(item.spend ?? item.total_spend ?? 0),
-        revenue: Number(item.revenue ?? item.total_revenue ?? 0),
-        conversions: Number(item.conversions ?? item.total_conversions ?? 0),
-        roi: Number(item.roi ?? 0),
-        clicks: Number(item.clicks ?? item.total_clicks ?? 0),
+        spend: numericOrNull(item.spend, item.total_spend),
+        revenue: numericOrNull(item.revenue, item.total_revenue),
+        conversions: numericOrNull(item.conversions, item.total_conversions),
+        roi: numericOrNull(item.roi),
+        clicks: numericOrNull(item.clicks, item.total_clicks),
       }))
     : [];
 
   const trendSource = src.weeklyTrend ?? src.weekly_trend ?? src.trend ?? src.daily_trend ?? [];
   const weeklyTrend = Array.isArray(trendSource)
     ? trendSource.map((item) => ({
-        date: item.date ?? item.day ?? item.label ?? '',
-        spend: Number(item.spend ?? item.total_spend ?? 0),
-        revenue: Number(item.revenue ?? item.total_revenue ?? 0),
-      }))
+        date: String(item.date ?? item.day ?? item.label ?? ''),
+        spend: numericOrNull(item.spend, item.total_spend),
+        revenue: numericOrNull(item.revenue, item.total_revenue),
+        conversions: numericOrNull(item.conversions, item.total_conversions),
+        clicks: numericOrNull(item.clicks, item.total_clicks),
+        impressions: numericOrNull(item.impressions, item.total_impressions),
+      })).filter((item) => item.date)
     : [];
 
-  const derivedBest =
-    channelData.length > 0
-      ? [...channelData].sort((a, b) => b.revenue - a.revenue)[0]?.channel
+  const totalSpend =
+    numericOrNull(raw.total_spend, raw.totalSpend) ??
+    sumField(channelData, 'spend') ??
+    sumField(weeklyTrend, 'spend');
+  const totalRevenue =
+    numericOrNull(raw.total_revenue, raw.totalRevenue) ??
+    sumField(channelData, 'revenue') ??
+    sumField(weeklyTrend, 'revenue');
+  const clicks =
+    numericOrNull(raw.total_clicks, raw.clicks) ??
+    sumField(channelData, 'clicks') ??
+    sumField(weeklyTrend, 'clicks');
+  const impressions =
+    numericOrNull(raw.total_impressions, raw.impressions) ??
+    sumField(weeklyTrend, 'impressions');
+  const rankedChannels = channelData
+    .filter((channel) => channel.revenue !== null)
+    .sort((a, b) => a.revenue - b.revenue);
+  const derivedBest = rankedChannels[rankedChannels.length - 1]?.channel ?? null;
+  const derivedRoi =
+    totalSpend !== null && totalRevenue !== null && totalSpend !== 0
+      ? ((totalRevenue - totalSpend) / totalSpend) * 100
       : null;
-  const derivedWorst =
-    channelData.length > 0
-      ? [...channelData].sort((a, b) => a.revenue - b.revenue)[0]?.channel
-      : null;
+  const derivedCtr = clicks !== null && impressions !== null && impressions !== 0
+    ? (clicks / impressions) * 100
+    : null;
+  const kpis = {
+    totalSpend,
+    totalRevenue,
+    roi: numericOrNull(raw.roi) ?? derivedRoi,
+    ctr: numericOrNull(raw.ctr, raw.avg_ctr, raw.avgCTR, raw.avgCtr) ?? derivedCtr,
+    cpc: numericOrNull(raw.cpc, raw.avg_cpc),
+    conversions:
+      numericOrNull(raw.total_conversions, raw.conversions) ??
+      sumField(channelData, 'conversions') ??
+      sumField(weeklyTrend, 'conversions'),
+    clicks,
+    impressions,
+    costPerConversion: numericOrNull(raw.cost_per_conversion, raw.costPerConversion),
+  };
 
   return {
     kpis,
-    channelData: channelData.length > 0 ? channelData : mockInsights.channelData,
-    weeklyTrend: weeklyTrend.length > 0 ? weeklyTrend : mockInsights.weeklyTrend,
-    bestChannel: src.bestChannel ?? src.best_channel ?? derivedBest ?? mockInsights.bestChannel,
-    worstChannel: src.worstChannel ?? src.worst_channel ?? derivedWorst ?? mockInsights.worstChannel,
+    channelData,
+    weeklyTrend,
+    bestChannel: src.bestChannel ?? src.best_channel ?? derivedBest,
   };
 }
 
@@ -163,6 +267,41 @@ function normalizeRecommendations(payload) {
   const list = payload?.recommendations ?? payload?.data ?? payload;
   if (Array.isArray(list) && list.length > 0) return list;
   return mockRecommendations;
+}
+
+function formatDateRangeLabel(range) {
+  if (!range?.start || !range?.end) return '';
+  return getDateRange([range.start, range.end])?.label ?? '';
+}
+
+function filterByDateRange(rows, range) {
+  if (!range?.start || !range?.end) return rows;
+  return rows.filter((row) => {
+    const date = normalizeDateValue(row.date);
+    return date && date >= range.start && date <= range.end;
+  });
+}
+
+function summarizeTrend(trend, fallback = null) {
+  const spend = sumField(trend, 'spend');
+  const revenue = sumField(trend, 'revenue');
+  const clicks = sumField(trend, 'clicks');
+  const impressions = sumField(trend, 'impressions');
+  return {
+    totalSpend: spend ?? fallback?.totalSpend ?? null,
+    totalRevenue: revenue ?? fallback?.totalRevenue ?? null,
+    roi:
+      spend !== null && revenue !== null && spend !== 0
+        ? ((revenue - spend) / spend) * 100
+        : fallback?.roi ?? null,
+    ctr:
+      clicks !== null && impressions !== null && impressions !== 0
+        ? (clicks / impressions) * 100
+        : fallback?.ctr ?? null,
+    clicks: clicks ?? fallback?.clicks ?? null,
+    impressions: impressions ?? fallback?.impressions ?? null,
+    conversions: sumField(trend, 'conversions') ?? fallback?.conversions ?? null,
+  };
 }
 
 export default function Dashboard({ routeStep = 1 }) {
@@ -196,6 +335,11 @@ export default function Dashboard({ routeStep = 1 }) {
     return null;
   });
   const [fileContent, setFileContent] = useState(() => getStoredUpload()?.content || '');
+  const [selectedDateRange, setSelectedDateRange] = useState(null);
+  const [draftDateRange, setDraftDateRange] = useState({ start: '', end: '' });
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [dateRangeError, setDateRangeError] = useState('');
+  const [exportError, setExportError] = useState('');
 
   const [uploadError, setUploadError] = useState('');
   const [fileInvalid, setFileInvalid] = useState(false);
@@ -206,6 +350,7 @@ export default function Dashboard({ routeStep = 1 }) {
   const [restoring, setRestoring] = useState(false);
 
   const activeStep = routeStep;
+  const isRecommendationsStep = activeStep === 3;
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
   const didInitialRedirect = useRef(false);
 
@@ -375,6 +520,10 @@ export default function Dashboard({ routeStep = 1 }) {
       const normalizedInsights = normalizeInsights(analysisResult);
       setAnalysisRaw(analysisResult);
       setInsights(normalizedInsights);
+      setSelectedDateRange(null);
+      setDatePickerOpen(false);
+      setDateRangeError('');
+      setExportError('');
       setRecommendations([]);
       setRecommendationsSummary(null);
       storeAnalysis(analysisResult); // local cache
@@ -436,6 +585,10 @@ export default function Dashboard({ routeStep = 1 }) {
 
       setAnalysisRaw(sampleResult);
       setInsights(normalizedInsights);
+      setSelectedDateRange(null);
+      setDatePickerOpen(false);
+      setDateRangeError('');
+      setExportError('');
       setRecommendations([]);
       setRecommendationsSummary(null);
       storeAnalysis(sampleResult); // local cache
@@ -482,6 +635,10 @@ export default function Dashboard({ routeStep = 1 }) {
     setUploadError('');
     setAnalysisRaw(null);
     setInsights(null);
+    setSelectedDateRange(null);
+    setDatePickerOpen(false);
+    setDateRangeError('');
+    setExportError('');
     setRecommendations([]);
     setRecommendationsSummary(null);
     setLoading(false);
@@ -494,12 +651,209 @@ export default function Dashboard({ routeStep = 1 }) {
   };
 
   const step = STEP_COPY[activeStep] || STEP_COPY[1];
-  const displayInsights = insights || mockInsights;
+  const displayInsights = insights || normalizeInsights({});
   const displayRecommendations = recommendations.length > 0 ? recommendations : mockRecommendations;
+  const parsedCsv = useMemo(() => parseInsightsCsv(fileContent), [fileContent]);
+  const hasCsvContent = Boolean(fileContent.trim());
+  const useCsvData = hasCsvContent && !parsedCsv.error && parsedCsv.rows.length > 0;
+  const availableDates = useMemo(() => {
+    const sourceDates = useCsvData
+      ? parsedCsv.rows.map((row) => row.date)
+      : displayInsights.weeklyTrend.map((point) => point.date);
+    return [...new Set(sourceDates.map(normalizeDateValue).filter(Boolean))].sort();
+  }, [displayInsights.weeklyTrend, parsedCsv.rows, useCsvData]);
+  const defaultDateRange = useMemo(
+    () => ({
+      start: availableDates[0] ?? '',
+      end: availableDates[availableDates.length - 1] ?? '',
+    }),
+    [availableDates],
+  );
+  const activeDateRange = selectedDateRange ?? defaultDateRange;
+  const rangeLabel = formatDateRangeLabel(activeDateRange);
+  const isFullDateRange =
+    (!activeDateRange.start && !activeDateRange.end) ||
+    (activeDateRange.start === defaultDateRange.start &&
+      activeDateRange.end === defaultDateRange.end);
+  const filteredCsvRows = useMemo(
+    () => filterByDateRange(parsedCsv.rows, activeDateRange),
+    [activeDateRange, parsedCsv.rows],
+  );
+  const aggregatedCsvInsights = useMemo(
+    () => aggregateInsightsCsvRows(filteredCsvRows),
+    [filteredCsvRows],
+  );
+  const filteredTrend = useCsvData
+    ? aggregatedCsvInsights.weeklyTrend
+    : filterByDateRange(displayInsights.weeklyTrend, activeDateRange);
+  const filteredChannelData = useCsvData
+    ? aggregatedCsvInsights.channelData
+    : isFullDateRange
+      ? displayInsights.channelData
+      : [];
+  const filteredKpis = useCsvData
+    ? aggregatedCsvInsights.kpis
+    : summarizeTrend(filteredTrend, isFullDateRange ? displayInsights.kpis : null);
+  const filteredBestChannel = useCsvData
+    ? aggregatedCsvInsights.bestChannel
+    : isFullDateRange
+      ? displayInsights.bestChannel
+      : null;
+  const comparisonDeltas = getPeriodComparisons(filteredTrend);
+  const channelEmptyMessage =
+    !useCsvData && !isFullDateRange
+      ? 'Channel-level data is not available for this selected date range.'
+      : 'No channel revenue data is available for this analysis.';
+  const isInsightsHeader = activeStep === 2 && hasAnalysis;
+  const isUploadHeader = activeStep === 1;
+  const isRecommendationsHeader = activeStep === 3 && hasAnalysis;
+
+  const openDatePicker = () => {
+    setDraftDateRange(activeDateRange);
+    setDateRangeError('');
+    setDatePickerOpen(true);
+  };
+
+  const applyDateRange = () => {
+    if (!draftDateRange.start || !draftDateRange.end) {
+      setDateRangeError('Choose both a start date and an end date.');
+      return;
+    }
+    if (draftDateRange.start > draftDateRange.end) {
+      setDateRangeError('The start date must be on or before the end date.');
+      return;
+    }
+    if (hasCsvContent && parsedCsv.error) {
+      setDateRangeError(parsedCsv.error);
+      return;
+    }
+
+    const matchingRows = hasCsvContent
+      ? filterByDateRange(parsedCsv.rows, draftDateRange)
+      : filterByDateRange(displayInsights.weeklyTrend, draftDateRange);
+    if (matchingRows.length === 0) {
+      const selectedLabel = formatDateRangeLabel(draftDateRange);
+      const message = hasCsvContent
+        ? `No rows in your CSV match ${selectedLabel}. Choose a range that includes dates in your uploaded file.`
+        : defaultDateRange.start
+          ? `No analysis data was found for ${selectedLabel}. Choose dates within ${formatDateRangeLabel(defaultDateRange)}.`
+          : 'This analysis does not contain dated records to filter.';
+      setDateRangeError(message);
+      return;
+    }
+
+    setSelectedDateRange(draftDateRange);
+    setDateRangeError('');
+    setExportError('');
+    setDatePickerOpen(false);
+  };
+
+  const exportInsights = () => {
+    setDatePickerOpen(false);
+    setExportError('');
+    if (hasCsvContent && parsedCsv.error) {
+      setExportError(parsedCsv.error);
+      return;
+    }
+
+    let headers;
+    let rows;
+    if (hasCsvContent) {
+      headers = parsedCsv.headers;
+      rows = filterByDateRange(parsedCsv.rows, activeDateRange).map((row) => row.raw);
+    } else {
+      headers = [
+        'Record Type',
+        'Date',
+        'Channel',
+        'Spend',
+        'Revenue',
+        'Clicks',
+        'Impressions',
+        'Conversions',
+        'ROI',
+        'CTR',
+      ];
+      rows = [
+        ...filteredTrend.map((row) => ({
+          'Record Type': 'Daily',
+          Date: row.date,
+          Spend: row.spend,
+          Revenue: row.revenue,
+          Clicks: row.clicks,
+          Impressions: row.impressions,
+          Conversions: row.conversions,
+        })),
+        ...filteredChannelData.map((row) => ({
+          'Record Type': 'Channel',
+          Channel: row.channel,
+          Spend: row.spend,
+          Revenue: row.revenue,
+          Clicks: row.clicks,
+          Impressions: row.impressions,
+          Conversions: row.conversions,
+          ROI: row.roi,
+        })),
+      ];
+      if (rows.length === 0 && Object.values(filteredKpis).some(Number.isFinite)) {
+        rows.push({
+          'Record Type': 'Summary',
+          Spend: filteredKpis.totalSpend,
+          Revenue: filteredKpis.totalRevenue,
+          Conversions: filteredKpis.conversions,
+          Clicks: filteredKpis.clicks,
+          Impressions: filteredKpis.impressions,
+          ROI: filteredKpis.roi,
+          CTR: filteredKpis.ctr,
+        });
+      }
+    }
+
+    if (rows.length === 0) {
+      setExportError(
+        hasCsvContent
+          ? `No CSV rows are available for ${rangeLabel || 'the selected date range'}.`
+          : 'There is no insight data available to export for this date range.',
+      );
+      return;
+    }
+
+    try {
+      const blob = new Blob([toCsvString(rows, headers)], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const fileRange = activeDateRange.start
+        ? `-${activeDateRange.start}-to-${activeDateRange.end}`
+        : '';
+      link.href = url;
+      link.download = `marketing-insights${fileRange}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error('Insights export failed:', error);
+      setExportError('Could not export insights. Please try again.');
+    }
+  };
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-8">
-      <div className="card fade-in p-5 sm:p-6">
+    <main
+      className={`mx-auto flex w-full flex-col gap-8 px-6 py-8 xl:gap-[44px] xl:pt-10 xl:pb-10 ${
+        isRecommendationsStep
+          ? 'max-w-[992px] lg:px-0'
+          : activeStep === 2
+            ? 'max-w-[1400px] xl:px-7'
+            : 'max-w-[1400px] xl:px-0'
+      }`}
+    >
+      <div
+        className={`card fade-in rounded-full p-3 shadow-[0_8px_20px_rgba(28,36,32,0.10)] sm:px-4 sm:py-4 xl:px-6 xl:py-[21px] ${
+          isRecommendationsStep
+            ? 'relative left-1/2 w-[calc(100vw-48px)] max-w-[1070px] -translate-x-1/2'
+            : 'mx-auto w-full max-w-[1070px]'
+        }`}
+      >
         <StepIndicator
           currentStep={activeStep}
           completedSteps={completedSteps}
@@ -507,13 +861,160 @@ export default function Dashboard({ routeStep = 1 }) {
         />
       </div>
 
-      <section className="fade-in space-y-2">
-        <p className="text-sm font-semibold uppercase tracking-[0.14em] text-primary">
-          {step.kicker}
-        </p>
-        <h1 className="text-[28px] font-bold leading-tight text-text">{step.title}</h1>
-        <p className="max-w-2xl text-base text-muted">{step.description}</p>
-      </section>
+      {!isRecommendationsHeader && (
+        <section
+          className={
+            isInsightsHeader || isUploadHeader
+              ? `fade-in relative z-20 flex flex-col rounded-2xl border border-border bg-white/70 ${
+                  isUploadHeader
+                    ? 'mx-3 gap-5 px-5 py-3 sm:mx-5 sm:px-8 sm:py-4 md:gap-12 lg:mx-8 lg:gap-16 lg:px-10'
+                    : 'gap-4 p-3 sm:p-4'
+                } md:flex-row md:items-center md:justify-between`
+              : 'fade-in max-w-3xl space-y-1.5 sm:space-y-2'
+          }
+        >
+          <div className={isInsightsHeader || isUploadHeader ? 'min-w-0 flex-1' : ''}>
+            {!isRecommendationsStep && (
+              <p
+                className={
+                  isInsightsHeader || isUploadHeader
+                    ? 'mb-2 inline-flex max-w-full items-center rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-semibold leading-relaxed uppercase tracking-[0.08em] text-primary sm:text-[11px]'
+                    : 'text-xs font-semibold leading-relaxed uppercase tracking-[0.12em] text-primary sm:text-sm'
+                }
+              >
+                {isInsightsHeader ? step.kicker.replace(' - ', ' • ') : step.kicker}
+              </p>
+            )}
+            <h1
+              className={
+                isInsightsHeader || isUploadHeader
+                  ? 'text-xl font-bold leading-tight text-text sm:text-2xl xl:text-[26px]'
+                  : 'text-2xl font-bold leading-tight text-text sm:text-3xl xl:text-[2rem]'
+              }
+            >
+              {step.title}
+            </h1>
+            <p
+              className={
+                isInsightsHeader || isUploadHeader
+                  ? 'mt-1 text-xs leading-5 text-muted sm:text-sm'
+                  : 'max-w-[800px] text-sm leading-6 text-muted sm:text-base'
+              }
+            >
+              {step.description}
+            </p>
+          </div>
+
+          {isUploadHeader && (
+            <div className="flex shrink-0 items-center justify-end">
+              <button
+                type="button"
+                onClick={downloadSampleCsv}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 text-xs font-semibold text-text transition-colors hover:bg-primary/10 sm:text-sm"
+              >
+                <FileText size={16} className="text-primary" />
+                View Sample CSV
+              </button>
+            </div>
+          )}
+
+          {isInsightsHeader && (
+            <div className="flex flex-col gap-2 md:items-end">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="relative min-w-0 flex-1 md:flex-none">
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={datePickerOpen}
+                  onClick={() => (datePickerOpen ? setDatePickerOpen(false) : openDatePicker())}
+                  disabled={!defaultDateRange.start || !defaultDateRange.end}
+                  className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-2 rounded-lg border border-border bg-primary/5 px-3 text-xs font-semibold text-text transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm md:w-auto"
+                >
+                  <CalendarDays size={16} className="shrink-0 text-primary" />
+                  <span className="truncate">{rangeLabel || 'Date range unavailable'}</span>
+                </button>
+
+                {datePickerOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Select date range"
+                    className="absolute left-0 right-auto top-full z-30 mt-2 w-[min(22rem,calc(100vw-3.5rem))] rounded-xl border border-border bg-white p-4 shadow-xl md:left-auto md:right-0 md:w-[min(22rem,calc(100vw-2rem))]"
+                  >
+                    <p className="text-sm font-semibold text-text">Choose a date range</p>
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      <label className="space-y-1 text-xs font-medium text-muted">
+                        Start date
+                        <input
+                          type="date"
+                          aria-label="Start date"
+                          value={draftDateRange.start}
+                          onChange={(event) => {
+                            setDraftDateRange((range) => ({ ...range, start: event.target.value }));
+                            setDateRangeError('');
+                          }}
+                          className="h-10 w-full rounded-lg border border-border bg-background px-2 text-xs text-text"
+                        />
+                      </label>
+                      <label className="space-y-1 text-xs font-medium text-muted">
+                        End date
+                        <input
+                          type="date"
+                          aria-label="End date"
+                          value={draftDateRange.end}
+                          onChange={(event) => {
+                            setDraftDateRange((range) => ({ ...range, end: event.target.value }));
+                            setDateRangeError('');
+                          }}
+                          className="h-10 w-full rounded-lg border border-border bg-background px-2 text-xs text-text"
+                        />
+                      </label>
+                    </div>
+                    {dateRangeError && (
+                      <p role="alert" className="mt-3 text-xs leading-5 text-error">
+                        {dateRangeError}
+                      </p>
+                    )}
+                    <div className="mt-4 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        className="btn-secondary px-3 py-2 text-xs"
+                        onClick={() => {
+                          setDatePickerOpen(false);
+                          setDateRangeError('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary px-3 py-2 text-xs"
+                        onClick={applyDateRange}
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={exportInsights}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text transition-colors hover:bg-background sm:text-sm"
+              >
+                <Download size={16} className="text-primary" />
+                Export
+              </button>
+            </div>
+            {(exportError || (hasCsvContent && parsedCsv.error)) && (
+              <p role="alert" className="max-w-sm text-xs leading-5 text-error">
+                {exportError || parsedCsv.error}
+              </p>
+            )}
+            </div>
+          )}
+        </section>
+      )}
 
       {activeStep === 1 && (
         <div className="fade-in">
@@ -532,7 +1033,7 @@ export default function Dashboard({ routeStep = 1 }) {
             onUseSampleData={handleUseSampleData}
           />
 
-          <div className="mx-auto mt-6 flex w-full max-w-[600px] items-center justify-between gap-4 border-t border-border pt-5">
+          <div className="mx-auto mt-6 w-full max-w-[600px] border-t border-border pt-5">
             <p className="text-sm text-muted">
               {loading
                 ? 'Analyzing your data. This may take a moment...'
@@ -540,15 +1041,6 @@ export default function Dashboard({ routeStep = 1 }) {
                   ? 'File is ready. You can continue to insights.'
                   : 'No file selected. Upload a CSV to continue.'}
             </p>
-            <button
-              type="button"
-              onClick={handleAnalyze}
-              disabled={!selectedFile || loading || fileInvalid}
-              className="inline-flex items-center gap-2 text-sm font-semibold text-primary transition-colors disabled:cursor-not-allowed disabled:text-muted"
-            >
-              {loading ? 'Analyzing...' : 'Next: See your performance insights'}
-              {!loading && <ArrowRight size={16} />}
-            </button>
           </div>
         </div>
       )}
@@ -586,12 +1078,12 @@ export default function Dashboard({ routeStep = 1 }) {
                 </button>
               </div>
 
-              <KpiCards kpis={displayInsights.kpis} />
+              <KpiCards kpis={filteredKpis} comparisons={comparisonDeltas} />
               <ChartsSection
-                channelData={displayInsights.channelData}
-                weeklyTrend={displayInsights.weeklyTrend}
-                bestChannel={displayInsights.bestChannel}
-                worstChannel={displayInsights.worstChannel}
+                channelData={filteredChannelData}
+                weeklyTrend={filteredTrend}
+                bestChannel={filteredBestChannel}
+                channelEmptyMessage={channelEmptyMessage}
               />
 
               <div className="flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
@@ -600,7 +1092,7 @@ export default function Dashboard({ routeStep = 1 }) {
                 </p>
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="btn-primary relative z-10"
                   onClick={() => navigate('/recommendations')}
                 >
                   Next: See AI Recommendations
@@ -613,25 +1105,8 @@ export default function Dashboard({ routeStep = 1 }) {
       )}
 
       {activeStep === 3 && (
-        <div className="fade-in space-y-4">
-          <div>
-            <button
-              type="button"
-              onClick={() => navigate('/results')}
-              className="inline-flex items-center gap-2 text-sm font-semibold text-primary transition-colors hover:text-primary/80"
-            >
-              <ArrowLeft size={16} />
-              Back to Insights
-            </button>
-          </div>
-
-          {uploadError && (
-            <div className="rounded-xl border border-error/20 bg-error/5 px-4 py-3 text-sm text-error">
-              {uploadError}
-            </div>
-          )}
-
-          {restoring || loadingRecommendations ? (
+        <div className="fade-in">
+          {restoring ? (
             <div className="card p-10 text-center text-sm text-muted">Loading recommendations...</div>
           ) : !hasAnalysis ? (
             <div className="card mx-auto flex w-full max-w-xl flex-col items-center gap-4 p-10 text-center">
@@ -645,7 +1120,14 @@ export default function Dashboard({ routeStep = 1 }) {
             <RecommendationsSection
               recommendations={displayRecommendations}
               summary={recommendationsSummary}
+              channelData={displayInsights.channelData}
+              kicker={step.kicker}
+              title={step.title}
+              description={step.description}
+              loading={loadingRecommendations}
+              canApplyAll={recommendations.length > 0}
               onStartOver={handleStartOver}
+              error={uploadError}
               onBack={() => navigate('/results')}
             />
           )}

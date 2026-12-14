@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mapRecommendationsToExportRows, toCsvString } from './csvExport';
+import { aggregateInsightsCsvRows, normalizeDateValue, parseInsightsCsv } from './insightsData';
 import { validateMarketingCsvColumns, validateMarketingCsvText } from './validation';
 import { getRecommendationStatusLabel, normalizeRecommendationStatus } from './status';
 
@@ -17,6 +18,44 @@ describe('CSV export', () => {
     expect(rows.find((r) => r.Title === 'Increase Meta Budget')?.Status).toBe('Applied');
     expect(rows.find((r) => r.Title === 'Pause LinkedIn')?.Status).toBe('Pending');
     expect(csv).toContain('Applied');
+  });
+
+  it('exports selected source columns with CSV escaping', () => {
+    const csv = toCsvString(
+      [{ Date: '2026-04-01', Campaign: 'Spring, Sale' }],
+      ['Date', 'Campaign'],
+    );
+
+    expect(csv).toBe('Date,Campaign\n2026-04-01,"Spring, Sale"');
+  });
+});
+
+describe('Insights CSV data', () => {
+  it('normalizes dates and aggregates filtered source rows by date and channel', () => {
+    const parsed = parseInsightsCsv(
+      'date,campaign,channel,spend,revenue,clicks,conversions,impressions\n' +
+        '2026-04-01,Spring,Meta,100,250,20,4,1000\n' +
+        '04/01/2026,Spring,Google,50,125,10,2,500\n' +
+        '2026-04-02,Spring,Meta,75,150,15,3,750',
+    );
+    const data = aggregateInsightsCsvRows(parsed.rows.filter((row) => row.date === '2026-04-01'));
+
+    expect(normalizeDateValue('04/01/2026')).toBe('2026-04-01');
+    expect(parsed.error).toBeNull();
+    expect(data.weeklyTrend).toHaveLength(1);
+    expect(data.weeklyTrend[0]).toMatchObject({ spend: 150, revenue: 375, clicks: 30 });
+    expect(data.channelData.map((channel) => channel.channel)).toEqual(['Meta', 'Google']);
+    expect(data.kpis.totalRevenue).toBe(375);
+  });
+
+  it('reports CSV rows whose dates cannot be filtered', () => {
+    const parsed = parseInsightsCsv(
+      'date,campaign,channel,spend,revenue\nnot-a-date,Spring,Meta,100,200',
+    );
+
+    expect(parsed.rows).toHaveLength(0);
+    expect(parsed.error).toContain('1 row');
+    expect(parsed.error).toContain('Date column');
   });
 });
 

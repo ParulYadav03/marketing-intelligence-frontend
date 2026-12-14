@@ -44,10 +44,10 @@ function escapeCsv(value) {
   return str;
 }
 
-export function toCsvString(rows = []) {
+export function toCsvString(rows = [], headers = EXPORT_HEADERS) {
   const lines = [
-    EXPORT_HEADERS.join(','),
-    ...rows.map((row) => EXPORT_HEADERS.map((header) => escapeCsv(row[header])).join(',')),
+    headers.map(escapeCsv).join(','),
+    ...rows.map((row) => headers.map((header) => escapeCsv(row[header])).join(',')),
   ];
   return lines.join('\n');
 }

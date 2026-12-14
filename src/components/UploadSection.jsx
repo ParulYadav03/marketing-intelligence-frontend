@@ -2,7 +2,6 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
-  Download,
   FileSpreadsheet,
   FileText,
   Upload,
@@ -17,25 +16,6 @@ function formatFileSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function downloadSampleCsv() {
-  const content = [
-    'date,campaign,channel,spend,clicks,conversions,revenue',
-    '2026-04-01,Spring Sale,Meta Ads,1200,3400,120,5400',
-    '2026-04-02,Spring Sale,Google Ads,950,2800,95,4300',
-    '2026-04-03,Brand Search,Google Ads,600,1900,70,3200',
-  ].join('\n');
-
-  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'sample-marketing-data.csv';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
 }
 
 export default function UploadSection({
@@ -167,14 +147,6 @@ export default function UploadSection({
             <AlertCircle size={15} className="text-primary" />
             Max 5MB
           </span>
-          <button
-            type="button"
-            onClick={downloadSampleCsv}
-            className="inline-flex items-center gap-2 rounded-lg border border-primary/30 bg-white px-3 py-1.5 text-sm font-medium text-primary transition-colors hover:bg-primary/5"
-          >
-            <Download size={15} />
-            Download Sample CSV
-          </button>
         </div>
 
         {selectedFile && (
@@ -214,15 +186,6 @@ export default function UploadSection({
         {error && (
           <div className="mt-5 space-y-3">
             <ErrorBanner message={error} />
-            <button
-              type="button"
-              className="btn-secondary w-full"
-              onClick={downloadSampleCsv}
-              disabled={loading}
-            >
-              <Download size={18} />
-              Download Sample CSV
-            </button>
             {onUseSampleData && (
               <button
                 type="button"
