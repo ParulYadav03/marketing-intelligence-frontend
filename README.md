@@ -73,6 +73,8 @@ title,channel,priority,status,spend,revenue,roas,action
 
 `status` is `Applied`, `Rejected`, or `Pending`. ROAS is calculated from revenue divided by spend when it is not already provided.
 
+Insights CSV exports mark dates as text so spreadsheet apps do not reformat them into clipped date cells.
+
 ## Tests and checks
 
 Run from the frontend repository:

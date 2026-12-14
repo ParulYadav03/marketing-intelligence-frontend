@@ -9,7 +9,7 @@ import {
   normalizeDateValue,
   parseInsightsCsv,
 } from './insightsData';
-import { formatExportDate } from './formatters';
+import { formatCsvDateAsText, formatExportDate } from './formatters';
 import { validateMarketingCsvColumns, validateMarketingCsvText } from './validation';
 import { getRecommendationStatusLabel, normalizeRecommendationStatus } from './status';
 import { createSampleMarketingCsv } from './sampleMarketingCsv';
@@ -64,6 +64,7 @@ describe('Insights CSV data', () => {
 
     expect(normalizeDateValue('04/01/2026')).toBe('2026-04-01');
     expect(formatExportDate('2026-04-01')).toBe('04/01/26');
+    expect(formatCsvDateAsText('2026-04-01')).toBe("'04/01/26");
     expect(normalizeDateValue(formatExportDate('2026-04-01'))).toBe('2026-04-01');
     expect(parsed.error).toBeNull();
     expect(data.weeklyTrend).toHaveLength(1);

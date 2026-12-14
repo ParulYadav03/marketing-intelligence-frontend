@@ -48,6 +48,11 @@ export function formatExportDate(value) {
   return `${month}/${day}/${year}`;
 }
 
+export function formatCsvDateAsText(value) {
+  const formattedDate = formatExportDate(value);
+  return formattedDate ? `'${formattedDate}` : formattedDate;
+}
+
 export function formatChartDate(value) {
   const date = parseIsoDate(value);
   if (!date) return String(value ?? '');

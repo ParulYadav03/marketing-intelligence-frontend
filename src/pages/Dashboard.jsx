@@ -7,7 +7,7 @@ import RecommendationsSection from '../components/RecommendationsSection';
 import StepIndicator from '../components/StepIndicator';
 import UploadSection from '../components/UploadSection';
 import { toCsvString } from '../utils/csvExport';
-import { formatExportDate, getDateRange } from '../utils/formatters';
+import { formatCsvDateAsText, getDateRange } from '../utils/formatters';
 import {
   aggregateInsightsCsvRows,
   normalizeDateValue,
@@ -804,7 +804,7 @@ export default function Dashboard({
       );
       rows = filterByDateRange(parsedCsv.rows, activeDateRange).map((row) => ({
         ...row.raw,
-        [dateHeader]: formatExportDate(row.date),
+        [dateHeader]: formatCsvDateAsText(row.date),
       }));
     } else {
       headers = [
@@ -822,7 +822,7 @@ export default function Dashboard({
       rows = [
         ...filteredTrend.map((row) => ({
           'Record Type': 'Daily',
-          Date: formatExportDate(row.date),
+          Date: formatCsvDateAsText(row.date),
           Spend: row.spend,
           Revenue: row.revenue,
           Clicks: row.clicks,
