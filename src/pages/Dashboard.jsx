@@ -21,6 +21,7 @@ import {
 import {
   analyzeFile,
   askQuestion,
+  getAnalysisHistory,
   getRecommendations,
   getSampleInsights,
 } from '../services/api';
@@ -50,6 +51,7 @@ const STEP_COPY = {
 
 const USER_ID = 'demo-user';
 const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
+const ANALYSIS_HISTORY_KEY = `analysisHistory:${USER_ID}`;
 
 const MARKETS = [
   { value: 'China', label: 'China', info: 'Luxury gifting, Xiaohongshu' },
@@ -123,6 +125,33 @@ function getStoredUpload() {
 
 function clearStoredUpload() {
   localStorage.removeItem(UPLOAD_STORAGE_KEY);
+}
+
+function getStoredHistory() {
+  const parsed = safeParse(localStorage.getItem(ANALYSIS_HISTORY_KEY));
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+function saveHistoryEntry(entry) {
+  if (!entry) return [];
+  const current = getStoredHistory();
+  const next = [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, 20);
+  localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(next));
+  return next;
+}
+
+function makeHistoryEntry(analysisResult, insights, selectedMarket) {
+  const scope = getAnalysisScope(analysisResult);
+  const kpis = insights?.kpis || analysisResult?.kpis || {};
+  const roi = kpis.roi ?? kpis.ROI ?? null;
+  return {
+    id: scope || `analysis-${Date.now()}`,
+    market: analysisResult?.market || selectedMarket || 'Unknown',
+    fileName: analysisResult?.file_name || analysisResult?.filename || analysisResult?.fileName || 'Uploaded data',
+    createdAt: analysisResult?.created_at || new Date().toISOString(),
+    roi,
+    analysis: analysisResult,
+  };
 }
 
 function numericOrNull(...values) {
@@ -324,6 +353,44 @@ export default function Dashboard({
   const [chatMessages, setChatMessages] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [analysisHistory, setAnalysisHistory] = useState(() => getStoredHistory());
+  const [compareIds, setCompareIds] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadHistory = async () => {
+      try {
+        const res = await getAnalysisHistory(USER_ID);
+        const rows = Array.isArray(res?.analyses) ? res.analyses : Array.isArray(res) ? res : [];
+        if (!cancelled && rows.length > 0) {
+          const mapped = rows.map((row) => {
+            const analysis = row?.raw_response || row;
+            const insightsObj = normalizeInsights(analysis);
+            return {
+              id: String(row?.id || getAnalysisScope(analysis) || `${row?.file_name || 'analysis'}-${row?.created_at || Math.random()}`),
+              market: analysis?.market || row?.market || 'Unknown',
+              fileName: row?.file_name || analysis?.file_name || analysis?.filename || 'Uploaded data',
+              createdAt: row?.created_at || analysis?.created_at || new Date().toISOString(),
+              roi: insightsObj?.kpis?.roi ?? row?.kpis?.roi ?? null,
+              analysis,
+            };
+          });
+          setAnalysisHistory((prev) => {
+            const byId = new Map();
+            [...mapped, ...prev].forEach((item) => { if (item?.id) byId.set(item.id, item); });
+            const merged = Array.from(byId.values()).slice(0, 20);
+            localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(merged));
+            return merged;
+          });
+        }
+      } catch (error) {
+        console.warn('Could not load analysis history:', error);
+      }
+    };
+    loadHistory();
+    return () => { cancelled = true; };
+  }, []);
 
   // Lazy init from localStorage so refresh on /results or /recommendations doesn't flash to upload.
   const [analysisRaw, setAnalysisRaw] = useState(() => {
@@ -612,6 +679,8 @@ export default function Dashboard({
       setRecommendations([]);
       setRecommendationsSummary(null);
       storeAnalysis(analysisResult); // local cache
+      const historyEntry = makeHistoryEntry(analysisResult, normalizedInsights, selectedMarket);
+      setAnalysisHistory(saveHistoryEntry(historyEntry));
 
       // Save to Supabase (source of truth)
       if (isSupabaseConfigured) {
@@ -682,6 +751,8 @@ export default function Dashboard({
       setRecommendations([]);
       setRecommendationsSummary(null);
       storeAnalysis(sampleResult); // local cache
+      const historyEntry = makeHistoryEntry(sampleResult, normalizedInsights, selectedMarket);
+      setAnalysisHistory(saveHistoryEntry(historyEntry));
 
       if (isSupabaseConfigured) {
         try {
@@ -942,6 +1013,70 @@ export default function Dashboard({
     }
   };
 
+  const formatHistoryDate = (value) => {
+    if (!value) return 'Unknown date';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    return d.toLocaleString();
+  };
+
+  const formatRoi = (value) => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 'N/A';
+    return `${n.toFixed(2)}x`;
+  };
+
+  const handleReopenAnalysis = (entry) => {
+    const analysis = entry?.analysis;
+    if (!isValidAnalysis(analysis)) return;
+    const normalized = normalizeInsights(analysis);
+    onClearRecommendationStatuses();
+    setAnalysisRaw(analysis);
+    setInsights(normalized);
+    setSelectedMarket(entry?.market || analysis?.market || 'China');
+    setSelectedDateRange(null);
+    setDatePickerOpen(false);
+    setDateRangeError('');
+    setExportError('');
+    setRecommendations([]);
+    setRecommendationsSummary(null);
+    setChatMessages([]);
+    setChatError('');
+    storeAnalysis(analysis);
+    setHistoryOpen(false);
+    navigate('/results');
+  };
+
+  const toggleCompare = (id) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length < 2) return [...prev, id];
+      return [prev[1], id];
+    });
+  };
+
+  const compareItems = compareIds
+    .map((id) => analysisHistory.find((item) => item.id === id))
+    .filter(Boolean)
+    .slice(0, 2);
+  const compareA = compareItems[0] ? normalizeInsights(compareItems[0].analysis) : null;
+  const compareB = compareItems[1] ? normalizeInsights(compareItems[1].analysis) : null;
+  const compareRows = compareA && compareB
+    ? [
+        ['Revenue', compareA.kpis?.revenue, compareB.kpis?.revenue],
+        ['Spend', compareA.kpis?.spend, compareB.kpis?.spend],
+        ['ROI', compareA.kpis?.roi, compareB.kpis?.roi],
+        ['Conversions', compareA.kpis?.conversions, compareB.kpis?.conversions],
+        ['CTR', compareA.kpis?.ctr, compareB.kpis?.ctr],
+        ['CPA', compareA.kpis?.cpa, compareB.kpis?.cpa],
+      ].map(([label, a, b]) => {
+        const na = Number(a);
+        const nb = Number(b);
+        const valid = Number.isFinite(na) && Number.isFinite(nb);
+        return { label, a, b, delta: valid ? nb - na : null };
+      })
+    : [];
+
   return (
     <main
       className={`mx-auto flex w-full flex-col gap-8 px-6 py-8 xl:gap-[44px] xl:pt-10 xl:pb-10 ${
@@ -989,13 +1124,129 @@ export default function Dashboard({
         </div>
 
         <div className="rounded-2xl border border-[#DCE8E2] bg-[#F7FAF8] p-4">
-          <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">Market Focus</p>
-          <p className="mt-2 text-base font-semibold text-text">{selectedMarket}</p>
-          <p className="mt-1 text-sm text-muted">
-            {MARKETS.find((m) => m.value === selectedMarket)?.info}
-          </p>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">Market Focus</p>
+              <p className="mt-2 text-base font-semibold text-text">{selectedMarket}</p>
+              <p className="mt-1 text-sm text-muted">
+                {MARKETS.find((m) => m.value === selectedMarket)?.info}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((v) => !v)}
+              className="inline-flex h-9 items-center rounded-lg border border-primary/25 bg-white px-3 text-xs font-semibold text-primary hover:bg-primary/5"
+            >
+              {historyOpen ? 'Hide History' : 'History'}
+            </button>
+          </div>
         </div>
       </div>
+
+      {historyOpen && (
+        <section className="fade-in card rounded-2xl p-4 sm:p-5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">History</p>
+              <h3 className="mt-1 text-lg font-semibold text-text">Previous analyses</h3>
+              <p className="mt-1 text-sm text-muted">Reopen a past analysis or select two to compare KPIs.</p>
+            </div>
+            {compareIds.length > 0 && (
+              <button type="button" className="btn-secondary !px-3 !py-2 text-xs" onClick={() => setCompareIds([])}>
+                Clear compare ({compareIds.length})
+              </button>
+            )}
+          </div>
+
+          {analysisHistory.length === 0 ? (
+            <div className="mt-4 rounded-xl border border-dashed border-border bg-background/40 px-4 py-4 text-sm text-muted">
+              No saved analyses yet. Run an analysis and it will appear here automatically.
+            </div>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border text-xs uppercase tracking-[0.06em] text-muted">
+                    <th className="px-2 py-2">Market</th>
+                    <th className="px-2 py-2">File</th>
+                    <th className="px-2 py-2">Date</th>
+                    <th className="px-2 py-2">ROI</th>
+                    <th className="px-2 py-2">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {analysisHistory.map((item) => {
+                    const selectedForCompare = compareIds.includes(item.id);
+                    return (
+                      <tr key={item.id} className="border-b border-border/60 align-middle">
+                        <td className="px-2 py-3 text-text">{item.market || 'Unknown'}</td>
+                        <td className="px-2 py-3 text-text">{item.fileName || 'Uploaded data'}</td>
+                        <td className="px-2 py-3 text-muted">{formatHistoryDate(item.createdAt)}</td>
+                        <td className="px-2 py-3 font-medium text-text">{formatRoi(item.roi)}</td>
+                        <td className="px-2 py-3">
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleReopenAnalysis(item)}
+                              className="rounded-lg border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10"
+                            >
+                              Reopen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleCompare(item.id)}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                                selectedForCompare
+                                  ? 'border-primary bg-primary text-white'
+                                  : 'border-border bg-white text-text hover:bg-primary/5'
+                              }`}
+                            >
+                              {selectedForCompare ? 'Selected' : 'Compare'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {compareItems.length === 2 && (
+            <div className="mt-5 rounded-xl border border-border bg-background/30 p-4">
+              <h4 className="text-sm font-semibold text-text">Comparison (A vs B)</h4>
+              <p className="mt-1 text-xs text-muted">
+                A: {compareItems[0].fileName} ({compareItems[0].market}) · B: {compareItems[1].fileName} ({compareItems[1].market})
+              </p>
+              <div className="mt-3 overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-xs uppercase tracking-[0.06em] text-muted">
+                      <th className="px-2 py-2">KPI</th>
+                      <th className="px-2 py-2">A</th>
+                      <th className="px-2 py-2">B</th>
+                      <th className="px-2 py-2">Difference (B - A)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {compareRows.map((row) => (
+                      <tr key={row.label} className="border-b border-border/60">
+                        <td className="px-2 py-2 font-medium text-text">{row.label}</td>
+                        <td className="px-2 py-2 text-muted">{Number.isFinite(Number(row.a)) ? Number(row.a).toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'N/A'}</td>
+                        <td className="px-2 py-2 text-muted">{Number.isFinite(Number(row.b)) ? Number(row.b).toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'N/A'}</td>
+                        <td className={`px-2 py-2 font-medium ${row.delta == null ? 'text-muted' : row.delta > 0 ? 'text-success' : row.delta < 0 ? 'text-error' : 'text-muted'}`}>
+                          {row.delta == null ? 'N/A' : `${row.delta > 0 ? '+' : ''}${row.delta.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {!isRecommendationsHeader && (
         <section
