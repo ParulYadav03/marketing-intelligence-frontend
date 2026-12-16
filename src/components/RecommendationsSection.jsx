@@ -1,4 +1,4 @@
-import {
+﻿import {
   ArrowLeft,
   ArrowRight,
   Briefcase,
@@ -37,10 +37,28 @@ function getNumericValue(...values) {
   return Number.isFinite(number) ? number : null;
 }
 
-function getRecommendationId(recommendation) {
-  return String(
-    recommendation.id ?? recommendation.recommendation_id ?? recommendation.title ?? '',
-  );
+function stableRecommendationFallback(recommendation) {
+  const parts = [
+    recommendation?.title,
+    recommendation?.action,
+    recommendation?.channel,
+    recommendation?.priority,
+    recommendation?.description,
+    recommendation?.reason,
+  ]
+    .map((value) => String(value ?? '').trim())
+    .filter(Boolean);
+  return parts.join('||');
+}
+
+function getRecommendationId(recommendation, index = 0) {
+  const explicit = recommendation?.id ?? recommendation?.recommendation_id;
+  if (explicit !== null && explicit !== undefined && String(explicit).trim()) {
+    return String(explicit).trim();
+  }
+  const fallback = stableRecommendationFallback(recommendation);
+  if (fallback) return `rec-fallback::${fallback}`;
+  return `rec-fallback::row-${index + 1}`;
 }
 
 function formatCurrency(value) {
@@ -106,8 +124,8 @@ export default function RecommendationsSection({
   const filtered = useMemo(() => {
     if (activeFilter === 'All') return recommendations;
     const expectedStatus = activeFilter.toLowerCase();
-    return recommendations.filter((item) => {
-      const status = normalizeStatus(statuses[getRecommendationId(item)]);
+    return recommendations.filter((item, index) => {
+      const status = normalizeStatus(statuses[getRecommendationId(item, index)]);
       return expectedStatus === 'pending'
         ? status === 'pending' || status === 'later'
         : status === expectedStatus;
@@ -117,8 +135,8 @@ export default function RecommendationsSection({
   const statusCounts = useMemo(
     () =>
       recommendations.reduce(
-        (counts, recommendation) => {
-          const status = normalizeStatus(statuses[getRecommendationId(recommendation)]);
+        (counts, recommendation, index) => {
+          const status = normalizeStatus(statuses[getRecommendationId(recommendation, index)]);
           if (status === 'approved') counts.approved += 1;
           else if (status === 'rejected') counts.rejected += 1;
           else if (status === 'later') counts.later += 1;
@@ -132,8 +150,8 @@ export default function RecommendationsSection({
   const hasPendingRecommendations = statusCounts.pending > 0;
   const allRecommendationsReviewed = recommendations.length > 0 && statusCounts.pending === 0;
 
-  const handleStatusChange = async (rec, status) => {
-    const recId = getRecommendationId(rec);
+  const handleStatusChange = async (rec, status, index = 0) => {
+    const recId = getRecommendationId(rec, index);
     if (!recId || loading || savingStatuses[recId]) return;
     const current = normalizeStatus(statuses[recId]);
     if (current !== 'pending') return; // keep one-time decision to avoid breaking existing apply flow
@@ -156,10 +174,10 @@ export default function RecommendationsSection({
 
   const handleApproveAll = () => {
     if (loading || !canApplyAll) return;
-    recommendations.forEach((recommendation) => {
-      const recId = getRecommendationId(recommendation);
+    recommendations.forEach((recommendation, index) => {
+      const recId = getRecommendationId(recommendation, index);
       if (recId && normalizeStatus(statuses[recId]) === 'pending') {
-        void handleStatusChange(recommendation, 'approved');
+        void handleStatusChange(recommendation, 'approved', index);
       }
     });
   };
@@ -250,20 +268,20 @@ export default function RecommendationsSection({
 
   return (
     <div className={`${chatOpen ? '' : 'fade-in '}space-y-3.5`}>
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+      <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0 flex-1">
           <h1
             className="text-[32px] leading-[1.15] font-normal tracking-[-0.02em] text-[#1C1C1C]"
             style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}
           >
-            {title} — {market}
+            {title} - {market}
           </h1>
           <p className="mt-1 text-[13px] leading-5 text-[#555650]">
             Market-specific actionable intelligence grounded in{' '}
             <span className="font-medium text-[#383B37]">{fileName}</span>
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
           {!chatOpen && (
             <button
               type="button"
@@ -379,9 +397,11 @@ export default function RecommendationsSection({
                   </button>
                 )}
               </div>
-            ) : filtered.map((item, index) => {
+            ) : filtered.map((item, filteredIndex) => {
+              const originalIndex = recommendations.indexOf(item);
+              const index = originalIndex >= 0 ? originalIndex : filteredIndex;
               const ChannelIcon = channelIcons[item.channel] || Megaphone;
-              const recId = getRecommendationId(item);
+              const recId = getRecommendationId(item, index);
               const status = normalizeStatus(statuses[recId]);
               const badge = statusBadge(status);
               const isApproved = status === 'approved';
@@ -402,7 +422,7 @@ export default function RecommendationsSection({
 
               return (
                 <article
-                  key={recId || index}
+                  key={recId}
                   className={`card grid min-w-0 grid-cols-1 gap-3 rounded-xl border-l-4 px-3.5 py-3 transition-colors sm:px-4 ${
                     isApproved
                       ? 'border-l-[#426D5A]'
@@ -412,7 +432,7 @@ export default function RecommendationsSection({
                           ? 'border-l-[#C9A96E]'
                           : 'border-l-[#C9A96E]'
                   }`}
-                  style={{ animationDelay: `${index * 50}ms` }}
+                  style={{ animationDelay: `${filteredIndex * 50}ms` }}
                 >
                   <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -485,7 +505,7 @@ export default function RecommendationsSection({
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5 lg:justify-end">
                       <button
                         type="button"
-                        onClick={() => handleStatusChange(item, 'approved')}
+                        onClick={() => handleStatusChange(item, 'approved', index)}
                         disabled={status !== 'pending' || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isApproved
@@ -494,11 +514,11 @@ export default function RecommendationsSection({
                         }`}
                       >
                         {isApproved && <Check size={11} />}
-                        {savingStatuses[recId] ? 'Saving…' : isApproved ? 'Approved' : 'Approve'}
+                        {savingStatuses[recId] ? 'Saving...' : isApproved ? 'Approved' : 'Approve'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleStatusChange(item, 'rejected')}
+                        onClick={() => handleStatusChange(item, 'rejected', index)}
                         disabled={status !== 'pending' || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isRejected
@@ -507,11 +527,11 @@ export default function RecommendationsSection({
                         }`}
                       >
                         {isRejected && <X size={11} />}
-                        {savingStatuses[recId] ? 'Saving…' : isRejected ? 'Rejected' : 'Reject'}
+                        {savingStatuses[recId] ? 'Saving...' : isRejected ? 'Rejected' : 'Reject'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleStatusChange(item, 'later')}
+                        onClick={() => handleStatusChange(item, 'later', index)}
                         disabled={status !== 'pending' || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isLater
@@ -520,7 +540,7 @@ export default function RecommendationsSection({
                         }`}
                       >
                         <Clock3 size={11} />
-                        {savingStatuses[recId] ? 'Saving…' : 'Later'}
+                        {savingStatuses[recId] ? 'Saving...' : 'Later'}
                       </button>
                     </div>
                   </div>
@@ -679,3 +699,4 @@ export default function RecommendationsSection({
     </div>
   );
 }
+
