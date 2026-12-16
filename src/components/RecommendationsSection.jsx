@@ -1,19 +1,17 @@
 import {
   Briefcase,
   Check,
+  Clock3,
   Download,
   Mail,
   Megaphone,
   RotateCcw,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import {
-  mapRecommendationsToExportRows,
-  RECOMMENDATION_EXPORT_HEADERS,
-  toCsvString,
-} from '../utils/csvExport';
+import { toCsvString } from '../utils/csvExport';
 
 const filters = ['All', 'High', 'Medium', 'Low'];
 
@@ -52,10 +50,32 @@ function formatCurrency(value) {
   }).format(value);
 }
 
+function normalizeStatus(status) {
+  if (status === 'applied' || status === 'approved') return 'approved';
+  if (status === 'rejected') return 'rejected';
+  if (status === 'later') return 'later';
+  return 'pending';
+}
+
+function statusBadge(status) {
+  if (status === 'approved') return { label: 'Approved', className: 'border-green-200 bg-green-100 text-green-700' };
+  if (status === 'rejected') return { label: 'Rejected', className: 'border-red-200 bg-red-100 text-red-700' };
+  if (status === 'later') return { label: 'Later', className: 'border-yellow-200 bg-yellow-100 text-yellow-700' };
+  return { label: 'Pending', className: 'border-border bg-background text-muted' };
+}
+
+function csvSafe(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return value;
+}
+
 export default function RecommendationsSection({
   recommendations = [],
   summary,
   channelData = [],
+  market = '',
+  kpis = {},
   kicker,
   title,
   description,
@@ -81,28 +101,27 @@ export default function RecommendationsSection({
     () =>
       recommendations.reduce(
         (counts, recommendation) => {
-          const status = statuses[getRecommendationId(recommendation)];
-          if (status === 'applied') counts.approved += 1;
+          const status = normalizeStatus(statuses[getRecommendationId(recommendation)]);
+          if (status === 'approved') counts.approved += 1;
           else if (status === 'rejected') counts.rejected += 1;
+          else if (status === 'later') counts.later += 1;
           else counts.pending += 1;
           return counts;
         },
-        { approved: 0, rejected: 0, pending: 0 },
+        { approved: 0, rejected: 0, later: 0, pending: 0 },
       ),
     [recommendations, statuses],
   );
   const hasPendingRecommendations = statusCounts.pending > 0;
-  const allRecommendationsReviewed =
-    recommendations.length > 0 && statusCounts.pending === 0;
+  const allRecommendationsReviewed = recommendations.length > 0 && statusCounts.pending === 0;
   const maxChannelRoi = Math.max(0, ...channelData.map((channel) => getNumericValue(channel.roi) ?? 0));
-  const maxChannelSpend = Math.max(
-    0,
-    ...channelData.map((channel) => getNumericValue(channel.spend) ?? 0),
-  );
+  const maxChannelSpend = Math.max(0, ...channelData.map((channel) => getNumericValue(channel.spend) ?? 0));
 
   const handleStatusChange = (rec, status) => {
     const recId = getRecommendationId(rec);
-    if (!recId || statuses[recId] || loading) return;
+    if (!recId || loading) return;
+    const current = normalizeStatus(statuses[recId]);
+    if (current !== 'pending') return; // keep one-time decision to avoid breaking existing apply flow
     onStatusChange(recId, status);
     setExportError('');
   };
@@ -111,42 +130,78 @@ export default function RecommendationsSection({
     if (loading || !canApplyAll) return;
     recommendations.forEach((recommendation) => {
       const recId = getRecommendationId(recommendation);
-      if (recId && !statuses[recId]) onStatusChange(recId, 'applied');
+      if (recId && normalizeStatus(statuses[recId]) === 'pending') onStatusChange(recId, 'approved');
     });
-  };
-
-  const downloadCsv = (rows, filename) => {
-    const csv = toCsvString(rows, RECOMMENDATION_EXPORT_HEADERS);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
   };
 
   const handleExport = () => {
     setExportError('');
-    if (statusCounts.approved === 0) {
-      setExportError('Approve at least 1 recommendation to export.');
-      return;
-    }
-
-    const date = new Date().toISOString().slice(0, 10);
-    const filename = `marketing-recommendations-${date}.csv`;
-
     try {
-      const rows = mapRecommendationsToExportRows(recommendations, statuses, channelData);
-      if (rows.length === 0) {
+      if (!recommendations || recommendations.length === 0) {
         setExportError('No recommendations are available to export.');
         return;
       }
-      downloadCsv(rows, filename);
-    } catch (error) {
-      console.error('Recommendation export failed:', error);
+
+      const date = new Date().toISOString().slice(0, 10);
+      const safeMarket = String(market || 'Unknown-Market').trim().replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') || 'Unknown-Market';
+      const filename = `Maison-Allelique-Analysis-${safeMarket}-${date}.csv`;
+
+      const headers = [
+        'Market',
+        'KPI Revenue',
+        'KPI Spend',
+        'KPI ROI',
+        'KPI Conversions',
+        'KPI CTR',
+        'KPI CPA',
+        'Recommendation Title',
+        'Channel',
+        'Priority',
+        'Effort',
+        'Status',
+        'Estimated Impact',
+        'Reason',
+      ];
+
+      const rows = recommendations.map((item) => {
+        const recId = getRecommendationId(item);
+        const status = normalizeStatus(statuses[recId]);
+        const statusLabel = status === 'approved' ? 'Approved' : status === 'rejected' ? 'Rejected' : status === 'later' ? 'Later' : 'Pending';
+        const channelMetrics = channelData.find(
+          (channel) => channel.channel?.toLowerCase() === item.channel?.toLowerCase(),
+        );
+        const estimatedImpact = item.estimated_impact ?? item.estimatedImpact ?? item.impact ?? '';
+        const reason = item.reason ?? item.why ?? item.description ?? '';
+        return {
+          Market: csvSafe(market || ''),
+          'KPI Revenue': csvSafe(kpis?.revenue ?? ''),
+          'KPI Spend': csvSafe(kpis?.spend ?? ''),
+          'KPI ROI': csvSafe(kpis?.roi ?? ''),
+          'KPI Conversions': csvSafe(kpis?.conversions ?? ''),
+          'KPI CTR': csvSafe(kpis?.ctr ?? ''),
+          'KPI CPA': csvSafe(kpis?.cpa ?? ''),
+          'Recommendation Title': csvSafe(item.title ?? item.action ?? ''),
+          Channel: csvSafe(item.channel ?? channelMetrics?.channel ?? ''),
+          Priority: csvSafe(item.priority ?? ''),
+          Effort: csvSafe(item.effort ?? ''),
+          Status: statusLabel,
+          'Estimated Impact': csvSafe(estimatedImpact),
+          Reason: csvSafe(reason),
+        };
+      });
+
+      const csv = toCsvString(rows, headers);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Recommendation export failed:', err);
       setExportError('Export failed, try again.');
     }
   };
@@ -210,6 +265,7 @@ export default function RecommendationsSection({
             <span>Total: {recommendations.length}</span>
             <span>Approved: {statusCounts.approved}</span>
             <span>Rejected: {statusCounts.rejected}</span>
+            <span>Later: {statusCounts.later}</span>
             <span>Pending: {statusCounts.pending}</span>
           </div>
 
@@ -286,10 +342,11 @@ export default function RecommendationsSection({
         ) : filtered.map((item, index) => {
           const ChannelIcon = channelIcons[item.channel] || Megaphone;
           const recId = getRecommendationId(item);
-          const status = statuses[recId] || 'pending';
-          const isApplied = status === 'applied';
+          const status = normalizeStatus(statuses[recId]);
+          const badge = statusBadge(status);
+          const isApproved = status === 'approved';
           const isRejected = status === 'rejected';
-          const statusLabel = isApplied ? 'Applied' : isRejected ? 'Rejected' : 'Pending';
+          const isLater = status === 'later';
           const channelMetrics = channelData.find(
             (channel) => channel.channel?.toLowerCase() === item.channel?.toLowerCase(),
           );
@@ -320,12 +377,14 @@ export default function RecommendationsSection({
             <article
               key={item.id}
               className={[
-                'card fade-in grid grid-cols-[40px_minmax(0,1fr)] gap-x-3 gap-y-3 rounded-[10px] p-4 transition-all duration-200 lg:grid-cols-[36px_minmax(0,1fr)_180px] lg:gap-x-[14px] lg:gap-y-1 lg:px-[18px] lg:py-4',
-                isApplied
-                  ? 'border-success/30 bg-success/5'
+                'card fade-in grid grid-cols-[40px_minmax(0,1fr)] gap-x-3 gap-y-3 rounded-[10px] p-4 transition-all duration-200 lg:grid-cols-[36px_minmax(0,1fr)_220px] lg:gap-x-[14px] lg:gap-y-1 lg:px-[18px] lg:py-4',
+                isApproved
+                  ? 'border-green-200 bg-green-50/60'
                   : isRejected
-                    ? 'border-error/30 bg-error/5'
-                    : 'bg-white',
+                    ? 'border-red-200 bg-red-50/60'
+                    : isLater
+                      ? 'border-yellow-200 bg-yellow-50/60'
+                      : 'bg-white',
               ].join(' ')}
               style={{ animationDelay: `${index * 50}ms` }}
             >
@@ -339,17 +398,8 @@ export default function RecommendationsSection({
                   <span className="rounded-md border border-border bg-background px-2 py-0.5 text-xs font-medium text-muted">
                     {item.channel}
                   </span>
-                  <span
-                    className={[
-                      'rounded-md border px-2 py-0.5 text-xs font-semibold',
-                      isApplied
-                        ? 'border-success/30 bg-success/10 text-success'
-                        : isRejected
-                          ? 'border-error/30 bg-error/10 text-error'
-                          : 'border-border bg-background text-muted',
-                    ].join(' ')}
-                  >
-                    {statusLabel}
+                  <span className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${badge.className}`}>
+                    {badge.label}
                   </span>
                 </div>
 
@@ -415,30 +465,45 @@ export default function RecommendationsSection({
                 <div className="flex w-full flex-wrap gap-2 lg:flex-col lg:items-end">
                   <button
                     type="button"
-                    onClick={() => handleStatusChange(item, 'applied')}
+                    onClick={() => handleStatusChange(item, 'approved')}
                     disabled={status !== 'pending' || loading}
                     className={[
-                      'inline-flex min-w-[90px] items-center justify-center gap-1 rounded-lg border px-3 py-1 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-70',
-                      isApplied
-                        ? 'border-success/30 bg-success/10 text-success'
-                        : 'border-primary/40 bg-white text-primary hover:bg-primary/5 hover:shadow-sm',
+                      'inline-flex min-w-[92px] items-center justify-center gap-1 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-70',
+                      isApproved
+                        ? 'border-green-300 bg-green-100 text-green-700'
+                        : 'border-green-200 bg-white text-green-700 hover:bg-green-50',
                     ].join(' ')}
                   >
-                    {isApplied ? <Check size={14} /> : null}
-                    {isApplied ? 'Applied' : 'Approve'}
+                    {isApproved ? <Check size={14} /> : null}
+                    {isApproved ? 'Approved' : 'Approve'}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleStatusChange(item, 'rejected')}
                     disabled={status !== 'pending' || loading}
                     className={[
-                      'inline-flex min-w-[90px] items-center justify-center gap-1 rounded-lg border px-3 py-1 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-70',
+                      'inline-flex min-w-[92px] items-center justify-center gap-1 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-70',
                       isRejected
-                        ? 'border-error/30 bg-error/10 text-error'
-                        : 'border-border bg-white text-muted hover:bg-background',
+                        ? 'border-red-300 bg-red-100 text-red-700'
+                        : 'border-red-200 bg-white text-red-700 hover:bg-red-50',
                     ].join(' ')}
                   >
+                    {isRejected ? <X size={14} /> : null}
                     {isRejected ? 'Rejected' : 'Reject'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStatusChange(item, 'later')}
+                    disabled={status !== 'pending' || loading}
+                    className={[
+                      'inline-flex min-w-[92px] items-center justify-center gap-1 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-70',
+                      isLater
+                        ? 'border-yellow-300 bg-yellow-100 text-yellow-800'
+                        : 'border-yellow-200 bg-white text-yellow-700 hover:bg-yellow-50',
+                    ].join(' ')}
+                  >
+                    {isLater ? <Clock3 size={14} /> : null}
+                    {isLater ? 'Later' : 'Later'}
                   </button>
                 </div>
               </div>

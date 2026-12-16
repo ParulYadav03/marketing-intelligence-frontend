@@ -1610,6 +1610,8 @@ export default function Dashboard({
               recommendations={displayRecommendations}
               summary={recommendationsSummary}
               channelData={displayInsights.channelData}
+              market={selectedMarket || analysisRaw?.market || ''}
+              kpis={filteredKpis || displayInsights?.kpis || {}}
               kicker={step.kicker}
               title={step.title}
               description={step.description}

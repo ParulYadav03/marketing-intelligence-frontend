@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
@@ -12,7 +12,8 @@ const recommendations = [
     priority: 'High',
     spend: 100,
     revenue: 250,
-    action: 'Increase Search budget.',
+    estimated_impact: '+$150 revenue',
+    reason: 'Strong ROI',
   },
   {
     id: 'rec-2',
@@ -21,7 +22,8 @@ const recommendations = [
     priority: 'Medium',
     spend: 80,
     revenue: 40,
-    action: 'Reduce Social spend.',
+    estimated_impact: '-$40 waste',
+    reason: 'Low efficiency',
   },
   {
     id: 'rec-3',
@@ -30,7 +32,8 @@ const recommendations = [
     priority: 'Low',
     spend: 50,
     revenue: 100,
-    action: 'Maintain current spend.',
+    estimated_impact: 'Stable',
+    reason: 'Consistent',
   },
 ];
 
@@ -50,6 +53,8 @@ function RecommendationHarness() {
     <RecommendationsSection
       recommendations={recommendations}
       summary={{ high_count: 1, estimated_impact: 'Positive' }}
+      market="United Kingdom (London)"
+      kpis={{ revenue: 1000, spend: 400, roi: 2.5, conversions: 120, ctr: 1.8, cpa: 3.33 }}
       statuses={statuses}
       onStatusChange={(id, status) => setStatuses((previous) => ({ ...previous, [id]: status }))}
       onBack={() => setShowRecommendations(false)}
@@ -112,41 +117,50 @@ describe('RecommendationsSection', () => {
     vi.restoreAllMocks();
   });
 
-  it('updates statuses, prevents repeat decisions, and exports all three current states', () => {
+  it('updates statuses, prevents repeat decisions, and exports all recommendations with status/KPIs/market', () => {
     render(<RecommendationHarness />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
-    expect(screen.getByText('Approve at least 1 recommendation to export.')).toBeTruthy();
-    expect(createObjectURL).not.toHaveBeenCalled();
 
     const cards = screen.getAllByRole('article');
     const approvedCard = cards.find((card) => card.textContent.includes('Scale Search'));
     const rejectedCard = cards.find((card) => card.textContent.includes('Reduce Social'));
+    const laterCard = cards.find((card) => card.textContent.includes('Maintain Video'));
 
     fireEvent.click(within(approvedCard).getByRole('button', { name: 'Approve' }));
     fireEvent.click(within(rejectedCard).getByRole('button', { name: 'Reject' }));
+    fireEvent.click(within(laterCard).getByRole('button', { name: 'Later' }));
 
-    expect(screen.getByTestId('recommendation-summary').textContent).toContain('Total: 3');
-    expect(screen.getByTestId('recommendation-summary').textContent).toContain('Approved: 1');
-    expect(screen.getByTestId('recommendation-summary').textContent).toContain('Rejected: 1');
-    expect(screen.getByTestId('recommendation-summary').textContent).toContain('Pending: 1');
-    expect(screen.getAllByRole('article')).toHaveLength(3);
-    expect(rejectedCard.textContent).toContain('Rejected');
-    expect(screen.getAllByRole('article')[2].textContent).toContain('Pending');
+    const summary = screen.getByTestId('recommendation-summary').textContent;
+    expect(summary).toContain('Total: 3');
+    expect(summary).toContain('Approved: 1');
+    expect(summary).toContain('Rejected: 1');
+    expect(summary).toContain('Later: 1');
+    expect(summary).toContain('Pending: 0');
 
-    expect(within(approvedCard).getByRole('button', { name: 'Applied' }).disabled).toBe(true);
+    expect(within(approvedCard).getByRole('button', { name: 'Approved' })).toBeTruthy();
+    expect(within(rejectedCard).getByRole('button', { name: 'Rejected' })).toBeTruthy();
+    expect(within(laterCard).getByRole('button', { name: 'Later' })).toBeTruthy();
+    expect(within(approvedCard).getAllByText('Approved').length).toBeGreaterThan(0);
+    expect(within(rejectedCard).getAllByText('Rejected').length).toBeGreaterThan(0);
+    expect(within(laterCard).getAllByText('Later').length).toBeGreaterThan(0);
+
+    expect(within(approvedCard).getByRole('button', { name: 'Approved' }).disabled).toBe(true);
     expect(within(approvedCard).getByRole('button', { name: 'Reject' }).disabled).toBe(true);
     expect(within(rejectedCard).getByRole('button', { name: 'Approve' }).disabled).toBe(true);
     expect(within(rejectedCard).getByRole('button', { name: 'Rejected' }).disabled).toBe(true);
+    expect(within(laterCard).getByRole('button', { name: 'Later' }).disabled).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    expect(createObjectURL).toHaveBeenCalled();
     const csv = blobConstructor.mock.instances[0].parts[0];
-    expect(csv.split('\n')).toEqual([
-      'title,channel,priority,status,spend,revenue,roas,action',
-      'Scale Search,Google,High,Applied,100,250,2.5,Increase Search budget.',
-      'Reduce Social,Meta,Medium,Rejected,80,40,0.5,Reduce Social spend.',
-      'Maintain Video,YouTube,Low,Pending,50,100,2,Maintain current spend.',
-    ]);
+    const lines = csv.split('\n');
+    expect(lines[0]).toBe('Market,KPI Revenue,KPI Spend,KPI ROI,KPI Conversions,KPI CTR,KPI CPA,Recommendation Title,Channel,Priority,Effort,Status,Estimated Impact,Reason');
+    expect(lines[1]).toContain('United Kingdom (London)');
+    expect(lines[1]).toContain('Scale Search');
+    expect(lines[1]).toContain('Approved');
+    expect(lines[2]).toContain('Reduce Social');
+    expect(lines[2]).toContain('Rejected');
+    expect(lines[3]).toContain('Maintain Video');
+    expect(lines[3]).toContain('Later');
   });
 
   it('keeps decisions across Back to Insights and clears them for a new analysis', () => {
@@ -157,7 +171,7 @@ describe('RecommendationsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to Insights' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Recommendations' }));
 
-    expect(within(screen.getAllByRole('article')[0]).getByRole('button', { name: 'Applied' })).toBeTruthy();
+    expect(within(screen.getAllByRole('article')[0]).getByRole('button', { name: 'Approved' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Start New Analysis' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Recommendations' }));

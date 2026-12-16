@@ -6,6 +6,8 @@ import { getRecommendations } from '../../src/services/api';
 
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
+  askQuestion: vi.fn(),
+  getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
   getRecommendations: vi.fn(async () => ({
     recommendations: [
       {
@@ -60,12 +62,12 @@ describe('App recommendation session state', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-    expect(await screen.findByRole('button', { name: 'Applied' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to Insights' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Next: See AI Recommendations' }));
 
-    expect(await screen.findByRole('button', { name: 'Applied' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
     expect(
       Object.keys(localStorage).some((key) => key.startsWith('appliedRecommendations:')),
     ).toBe(false);
