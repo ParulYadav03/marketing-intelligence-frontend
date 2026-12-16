@@ -73,9 +73,9 @@ export async function analyzeData(data, { market } = {}) {
   }
 }
 
-export async function askQuestion(question, { market, analysis, history } = {}) {
+export async function askQuestion(question, { market, analysis, history, compare_data } = {}) {
   try {
-    const payload = { question, market, analysis, history };
+    const payload = { question, market, analysis, history, compare_data };
     console.log('Ask request payload:', payload);
     const response = await client.post('/api/ask', JSON.stringify(payload), {
       headers: { 'Content-Type': 'application/json' },

@@ -97,6 +97,20 @@ describe('App recommendation session state', () => {
 
   it('displays ask responses with evidence grounded in the saved analysis context', async () => {
     window.history.replaceState({}, '', '/results');
+    localStorage.setItem(
+      'analysisHistory:demo-user',
+      JSON.stringify([
+        {
+          id: 'chile-analysis',
+          market: 'Chile',
+          fileName: 'chile.csv',
+          analysis: {
+            kpis: { total_spend: 50, total_revenue: 125 },
+            channel_breakdown: [{ channel: 'Email', spend: 50, revenue: 125 }],
+          },
+        },
+      ]),
+    );
     askQuestion.mockResolvedValueOnce({
       answer: 'Search generated twice its spend.',
       evidence: 'The analysis records $100 spend and $200 revenue for Google.',
@@ -119,6 +133,48 @@ describe('App recommendation session state', () => {
           client_analysis_id: 'analysis-session',
           kpis: { total_spend: 100, total_revenue: 200 },
         }),
+        compare_data: expect.objectContaining({
+          market: 'Chile',
+          analysis: expect.objectContaining({
+            kpis: { total_spend: 50, total_revenue: 125 },
+          }),
+        }),
+      }),
+    );
+  });
+
+  it('sends the previous assistant answer so follow-up questions resolve references', async () => {
+    window.history.replaceState({}, '', '/results');
+    askQuestion
+      .mockResolvedValueOnce({
+        answer: 'The Spring Atelier campaign is the best performer.',
+      })
+      .mockResolvedValueOnce({
+        answer: 'Spring Atelier is outperforming based on its campaign results.',
+      });
+    render(<App />);
+
+    const chatInput = screen.getByPlaceholderText(/Ask AMIA about this analysis/);
+    fireEvent.change(chatInput, { target: { value: 'Which campaign is best?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+    expect(await screen.findByText('The Spring Atelier campaign is the best performer.')).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
+      target: { value: 'Why is it outperforming?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+
+    expect(
+      await screen.findByText('Spring Atelier is outperforming based on its campaign results.'),
+    ).toBeTruthy();
+    expect(askQuestion).toHaveBeenNthCalledWith(
+      2,
+      'Why is it outperforming?',
+      expect.objectContaining({
+        history: [
+          { role: 'user', content: 'Which campaign is best?' },
+          { role: 'assistant', content: 'The Spring Atelier campaign is the best performer.' },
+        ],
       }),
     );
   });

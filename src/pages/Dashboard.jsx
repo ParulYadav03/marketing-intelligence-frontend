@@ -476,10 +476,36 @@ export default function Dashboard({
 
     try {
       const analysis = analysisOverride || analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket };
+      const history = chatMessages
+        .filter((message) =>
+          (message.role === 'user' || message.role === 'assistant') &&
+          typeof message.content === 'string' &&
+          message.content.trim(),
+        )
+        .slice(-6)
+        .map(({ role, content }) => ({ role, content }));
+      const currentMarket = getMarketKey(selectedMarket || analysis?.market);
+      const previousMarketEntry = analysisHistory.find((entry) => {
+        const previousMarket = getMarketKey(entry.market || entry.analysis?.market);
+        return (
+          previousMarket !== 'Unknown' &&
+          previousMarket !== currentMarket &&
+          isValidAnalysis(entry.analysis)
+        );
+      });
+      const compare_data = previousMarketEntry
+        ? {
+            market: previousMarketEntry.market || previousMarketEntry.analysis?.market,
+            file_name: previousMarketEntry.fileName,
+            analysis: previousMarketEntry.analysis,
+          }
+        : undefined;
+
       const response = await askQuestion(question, {
         market: selectedMarket,
         analysis,
-        history: nextMessages,
+        history,
+        compare_data,
       });
 
       let answer = '';
