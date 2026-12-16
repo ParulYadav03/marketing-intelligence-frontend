@@ -1534,7 +1534,7 @@ export default function Dashboard({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-col items-start gap-3">
                 <div className="min-w-0">
                   <h1 className="text-[32px] leading-[1.15] font-normal tracking-[-0.02em] text-[#1C1C1C]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>
                     Performance Insights — {selectedMarket}
@@ -1546,7 +1546,7 @@ export default function Dashboard({
                     </span>
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[12px] font-medium text-[#30332F] shadow-[0_1px_2px_rgba(28,36,32,0.04)] transition-colors hover:bg-[#F8F7F4]"
