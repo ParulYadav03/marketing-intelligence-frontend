@@ -113,7 +113,7 @@ describe('App recommendation session state', () => {
       'How did Google perform?',
       expect.objectContaining({
         market: 'China',
-        context: expect.objectContaining({
+        analysis: expect.objectContaining({
           client_analysis_id: 'analysis-session',
           kpis: { total_spend: 100, total_revenue: 200 },
         }),

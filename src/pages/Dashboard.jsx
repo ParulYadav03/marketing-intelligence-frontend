@@ -446,10 +446,10 @@ export default function Dashboard({
     setChatLoading(true);
 
     try {
-      const context = analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket };
+      const analysis = analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket };
       const response = await askQuestion(question, {
         market: selectedMarket,
-        context,
+        analysis,
         history: nextMessages,
       });
 
