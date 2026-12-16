@@ -4,6 +4,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  LabelList,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -11,7 +12,7 @@ import {
 } from 'recharts';
 import { formatChartDate, formatCurrency } from '../utils/formatters';
 
-const axisTick = { fill: '#6B7280', fontSize: 12 };
+const axisTick = { fill: '#666862', fontSize: 11 };
 const gridStroke = '#E8E5DD';
 
 function formatAxisMoney(value) {
@@ -21,17 +22,18 @@ function formatAxisMoney(value) {
   return `$${amount.toLocaleString()}`;
 }
 
-function ChartCard({ title, subtitle, legend, hasData, emptyMessage, takeaway, children }) {
+function ChartCard({ title, legend, hasData, emptyMessage, takeaway, compact, children }) {
   return (
-    <article className="card fade-in min-w-0 p-4 sm:p-5 xl:p-6">
-      <div className="mb-4 flex min-h-10 items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-base font-semibold leading-5 text-text">{title}</h3>
-          <p className="mt-1 text-xs leading-4 text-muted">{subtitle}</p>
-        </div>
+    <article
+      className={`card fade-in flex min-w-0 flex-col rounded-xl ${
+        compact ? 'min-h-[194px] p-3' : 'min-h-[400px] p-4 sm:p-5'
+      }`}
+    >
+      <div className="mb-2 flex min-h-6 items-center justify-between gap-3">
+        <h3 className="min-w-0 text-[14px] font-semibold leading-5 text-[#1C1C1C]">{title}</h3>
         {legend}
       </div>
-      <div className="h-[230px] w-full min-w-0 sm:h-[250px] xl:h-[274px]">
+      <div className={`w-full min-w-0 flex-1 ${compact ? 'h-[112px] min-h-[112px]' : 'h-[220px] min-h-[220px] sm:h-[240px] sm:min-h-[240px]'}`}>
         {hasData ? (
           children
         ) : (
@@ -40,8 +42,7 @@ function ChartCard({ title, subtitle, legend, hasData, emptyMessage, takeaway, c
           </div>
         )}
       </div>
-      <p className="mt-4 rounded-xl bg-background px-4 py-3 text-sm leading-6 text-muted sm:px-5 sm:py-4 sm:text-base">
-        <span className="font-semibold text-text">Simple takeaway: </span>
+      <p className={`mt-2 rounded-lg bg-[#F8F7F4] text-[#333631] ${compact ? 'px-2.5 py-2 text-[10px] leading-[1.4]' : 'px-3 py-2.5 text-[11px] leading-[1.45]'}`}>
         {takeaway}
       </p>
     </article>
@@ -57,8 +58,8 @@ function formatChannelNames(channels) {
 export default function ChartsSection({
   channelData,
   weeklyTrend,
-  bestChannel,
   channelEmptyMessage = 'No channel revenue data is available for this analysis.',
+  compact = false,
 }) {
   const channelsWithRevenue = channelData.filter((channel) => Number.isFinite(channel.revenue));
   const highestRevenue = Math.max(...channelsWithRevenue.map((channel) => channel.revenue));
@@ -81,14 +82,9 @@ export default function ChartsSection({
             } revenue (${formatCurrency(highestRevenue)}); ${formatChannelNames(lowestChannels)} ${
               lowestChannels.length > 1 ? 'tied for the lowest' : 'had the lowest'
             } (${formatCurrency(lowestRevenue)}).`;
-  const revenueLeader =
-    bestChannel ??
-    [...channelsWithRevenue]
-      .sort((a, b) => b.revenue - a.revenue)[0]?.channel;
   const trendWithValues = weeklyTrend.filter(
     (point) => Number.isFinite(point.spend) && Number.isFinite(point.revenue),
   );
-  const revenueAboveSpend = trendWithValues.filter((point) => point.revenue > point.spend).length;
   const totalSpend = trendWithValues.reduce((total, point) => total + point.spend, 0);
   const totalRevenue = trendWithValues.reduce((total, point) => total + point.revenue, 0);
   const revenueAfterSpend = totalRevenue - totalSpend;
@@ -100,15 +96,8 @@ export default function ChartsSection({
         : revenueAfterSpend < 0
           ? `Spend exceeded revenue by ${formatCurrency(Math.abs(revenueAfterSpend))} across ${trendWithValues.length} recorded days with both metrics.`
           : `Revenue matched spend across ${trendWithValues.length} recorded days with both metrics.`;
-  const trendSubtitle =
-    trendWithValues.length === 0
-      ? 'No dated spend and revenue data is available.'
-      : revenueAboveSpend === trendWithValues.length
-        ? `Revenue exceeded spend on all ${trendWithValues.length} recorded days.`
-        : `Revenue exceeded spend on ${revenueAboveSpend} of ${trendWithValues.length} recorded days.`;
-
   const legend = (
-    <div className="flex shrink-0 items-center gap-3 pt-1 text-[11px] text-muted">
+    <div className="flex shrink-0 items-center gap-3 text-[10px] text-[#5E625D]">
       <span className="inline-flex items-center gap-1.5">
         <span className="h-2 w-2 rounded-full bg-primary" />
         Revenue
@@ -121,17 +110,13 @@ export default function ChartsSection({
   );
 
   return (
-    <section className="grid min-w-0 gap-4 xl:grid-cols-2 xl:gap-5">
+    <section className={`grid min-w-0 gap-4 ${compact ? 'xl:grid-cols-1' : 'xl:grid-cols-2'}`}>
       <ChartCard
         title="Revenue by Channel"
-        subtitle={
-          revenueLeader
-            ? `What this means: ${revenueLeader} is driving the highest revenue.`
-            : channelEmptyMessage
-        }
         hasData={channelData.some((channel) => Number.isFinite(channel.revenue))}
         emptyMessage={channelEmptyMessage}
         takeaway={channelTakeaway}
+        compact={compact}
       >
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={channelData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
@@ -153,18 +138,25 @@ export default function ChartsSection({
                 boxShadow: '0 8px 20px rgba(28,36,32,0.06)',
               }}
             />
-            <Bar dataKey="revenue" fill="#173F35" radius={[8, 8, 0, 0]} maxBarSize={56} name="Revenue" />
+            <Bar dataKey="revenue" fill="#173F35" radius={[5, 5, 0, 0]} maxBarSize={56} name="Revenue">
+              <LabelList
+                dataKey="revenue"
+                position="top"
+                formatter={formatAxisMoney}
+                style={{ fill: '#1C1C1C', fontSize: 10, fontWeight: 600 }}
+              />
+            </Bar>
           </BarChart>
         </ResponsiveContainer>
       </ChartCard>
 
       <ChartCard
         title="Spend vs Revenue"
-        subtitle={`What this means: ${trendSubtitle}`}
         legend={legend}
         hasData={trendWithValues.length > 0}
         emptyMessage="No dated spend and revenue data is available for this analysis."
         takeaway={trendTakeaway}
+        compact={compact}
       >
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={weeklyTrend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>

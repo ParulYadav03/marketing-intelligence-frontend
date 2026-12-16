@@ -1,70 +1,121 @@
-import { Sparkles } from 'lucide-react';
-import { useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+﻿import { useEffect, useMemo, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Dashboard from './pages/Dashboard';
+import Sidebar from './components/Sidebar';
+import TopBar from './components/TopBar';
 
-function App() {
+const SIDEBAR_KEY = 'amia_sidebar_collapsed';
+
+function getInitialCollapsed() {
+  try { return localStorage.getItem(SIDEBAR_KEY) === '1'; } catch { return false; }
+}
+
+function AppLayout() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [collapsed, setCollapsed] = useState(getInitialCollapsed);
+  const [selectedMarket, setSelectedMarket] = useState(null);
   const [recommendationStatusesByScope, setRecommendationStatusesByScope] = useState({});
+  const [recommendationsChatOpen, setRecommendationsChatOpen] = useState(false);
+  const [sidebarAction, setSidebarAction] = useState(null);
+
+  useEffect(() => {
+    try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch {}
+  }, [collapsed]);
+
+  const historyCount = useMemo(() => {
+    try {
+      const raw = localStorage.getItem('analysisHistory:demo-user');
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.length : 0;
+    } catch { return 0; }
+  }, [location.pathname, sidebarAction?.nonce]);
+
   const updateRecommendationStatus = (analysisScope, recommendationId, status) => {
     setRecommendationStatusesByScope((previous) => ({
       ...previous,
       [analysisScope]: {
-        ...previous[analysisScope],
+        ...(previous[analysisScope] || {}),
         [recommendationId]: status,
       },
     }));
   };
   const clearRecommendationStatuses = () => setRecommendationStatusesByScope({});
+
+  const isHistoryPage = location.pathname === '/history';
+  const activeStep = location.pathname === '/recommendations' || isHistoryPage ? 3 : (location.pathname === '/results' || location.pathname === '/insights') ? 2 : 1;
+  const activeId = isHistoryPage ? 'history' : location.pathname === '/recommendations' ? 'recommendations' : (location.pathname === '/results' || location.pathname === '/insights') ? 'insights' : 'upload';
+
+  const handleNavigate = (id) => {
+    if (id === 'upload') navigate('/upload');
+    else if (id === 'insights') navigate('/results');
+    else if (id === 'recommendations') navigate('/recommendations');
+    else if (id === 'history') navigate('/history');
+  };
+
+  const handleStepClick = (step) => {
+    if (step === 1) navigate('/upload');
+    if (step === 2) navigate('/results');
+    if (step === 3) navigate('/recommendations');
+  };
+
   const dashboardForStep = (routeStep) => (
     <Dashboard
       routeStep={routeStep}
+      selectedMarket={selectedMarket}
+      onMarketChange={setSelectedMarket}
+      sidebarAction={sidebarAction}
+      onSidebarActionHandled={() => setSidebarAction(null)}
       recommendationStatusesByScope={recommendationStatusesByScope}
       onRecommendationStatusChange={updateRecommendationStatus}
       onClearRecommendationStatuses={clearRecommendationStatuses}
+      recommendationsChatOpen={recommendationsChatOpen}
+      onRecommendationsChatOpenChange={setRecommendationsChatOpen}
     />
   );
 
   return (
-    <BrowserRouter>
-      <div className="min-h-screen bg-background text-text">
-        <header className="border-b border-border/80 bg-background/90 backdrop-blur-sm">
-          <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-4 px-6 py-5 xl:flex-nowrap xl:px-6 xl:py-[30.5px] 2xl:px-0">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-white shadow-sm xl:h-[50px] xl:w-[50px]">
-                <Sparkles size={20} className="xl:hidden" />
-                <Sparkles size={26} className="hidden xl:block" />
-              </div>
-              <div>
-                <p className="text-lg font-bold leading-tight tracking-tight text-text xl:text-2xl">AMIA</p>
-                <p className="text-xs leading-tight text-muted xl:text-lg">AI Marketing Intelligence Agent</p>
-              </div>
-            </div>
+    <div className="min-h-screen bg-[#FAF9F6] text-[#1C1C1C]">
+      <Sidebar
+        collapsed={collapsed}
+        onToggle={(next) => setCollapsed(typeof next === 'boolean' ? next : !collapsed)}
+        activeId={activeId}
+        onNavigate={handleNavigate}
+        selectedMarket={selectedMarket}
+        onMarketChange={setSelectedMarket}
+        historyCount={historyCount}
+      />
 
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-xs font-semibold tracking-wide text-primary xl:gap-2 xl:px-4 xl:py-1.5 xl:text-sm">
-              <Sparkles size={15} />
-              Synthetic Data
-            </span>
-          </div>
-        </header>
-
-        <Routes>
-          <Route path="/" element={dashboardForStep(1)} />
-          <Route path="/upload" element={dashboardForStep(1)} />
-          <Route path="/dashboard" element={dashboardForStep(1)} />
-          <Route path="/insights" element={dashboardForStep(2)} />
-          <Route path="/results" element={dashboardForStep(2)} />
-          <Route path="/recommendations" element={dashboardForStep(3)} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-        <Sparkles
-          size={48}
-          strokeWidth={1}
-          aria-hidden="true"
-          className="pointer-events-none fixed bottom-8 right-8 hidden text-white/80 xl:block"
+      <div className={`min-w-0 transition-all duration-300 ease-in-out ${collapsed ? 'ml-[72px]' : 'ml-[268px]'}`}>
+        <TopBar
+          activeStep={activeStep}
+          onStepClick={handleStepClick}
+          onReopenPrevious={() => navigate('/history')}
+          recommendationsChatOpen={recommendationsChatOpen}
+          historyView={isHistoryPage}
         />
+
+        <main className="min-w-0">
+          <Routes>
+            <Route path="/" element={dashboardForStep(1)} />
+            <Route path="/upload" element={dashboardForStep(1)} />
+            <Route path="/dashboard" element={dashboardForStep(1)} />
+            <Route path="/insights" element={dashboardForStep(2)} />
+            <Route path="/results" element={dashboardForStep(2)} />
+            <Route path="/recommendations" element={dashboardForStep(3)} />
+            <Route path="/history" element={dashboardForStep(4)} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </main>
       </div>
-    </BrowserRouter>
+    </div>
   );
 }
 
-export default App;
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppLayout />
+    </BrowserRouter>
+  );
+}

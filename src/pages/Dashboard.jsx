@@ -1,9 +1,10 @@
-import { ArrowLeft, ArrowRight, CalendarDays, Download, FileText, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, ArrowRight, CalendarDays, Download, Plus, Send, Sparkles, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
 import KpiCards from '../components/KpiCards';
 import RecommendationsSection from '../components/RecommendationsSection';
+import { MARKET_INFO, MarketFlag } from '../components/Sidebar';
 import StepIndicator from '../components/StepIndicator';
 import UploadSection from '../components/UploadSection';
 import { toCsvString } from '../utils/csvExport';
@@ -30,24 +31,6 @@ import {
   saveAnalysisToDb,
 } from '../services/supabaseDb';
 import { isSupabaseConfigured } from '../services/supabase';
-
-const STEP_COPY = {
-  1: {
-    kicker: 'Step 1 of 3 • Getting started',
-    title: 'Upload your data',
-    description: 'Start with a CSV export to prepare campaign insights',
-  },
-  2: {
-    kicker: 'Step 2 of 3 - Here’s what your data is saying',
-    title: 'Performance insights',
-    description: 'Channel performance and budget efficiency overview',
-  },
-  3: {
-    kicker: 'Step 3 of 3 • Next actions',
-    title: 'Recommendations',
-    description: 'Actionable AI insights to optimize campaign ROI',
-  },
-};
 
 const USER_ID = 'demo-user';
 const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
@@ -159,6 +142,10 @@ function numericOrNull(...values) {
   if (value === undefined) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+function hasNumericValue(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 }
 
 function sumField(rows, field) {
@@ -297,6 +284,31 @@ function normalizeInsights(payload) {
   };
 }
 
+function getMarketKey(value) {
+  const market = String(value || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (market.includes('china')) return 'China';
+  if (market.includes('unitedkingdom') || market === 'uk' || market.includes('london')) return 'United Kingdom (London)';
+  if (market.includes('chile')) return 'Chile';
+  if (market.includes('unitedstates') || market === 'us' || market === 'usa') return 'United States';
+  return Object.keys(MARKET_INFO).find((key) => key.toLowerCase() === String(value || '').toLowerCase()) || String(value || 'Unknown');
+}
+
+function formatHistoryMoney(value) {
+  const number = Number(value);
+  return hasNumericValue(value)
+    ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(number)
+    : 'N/A';
+}
+
+function getCampaignLabel(entry) {
+  const analysis = entry?.analysis || {};
+  const name = analysis.campaign_name || analysis.campaign || analysis.campaignName;
+  if (name) return String(name);
+  return String(entry?.fileName || 'Uploaded data')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ');
+}
+
 function normalizeRecommendations(payload) {
   const list = payload?.recommendations ?? payload?.data ?? payload;
   if (!Array.isArray(list)) {
@@ -342,18 +354,30 @@ function summarizeTrend(trend, fallback = null) {
 
 export default function Dashboard({
   routeStep = 1,
+  selectedMarket: propSelectedMarket,
+  onMarketChange,
+  sidebarAction = null,
+  onSidebarActionHandled = () => {},
   recommendationStatusesByScope = {},
   onRecommendationStatusChange = () => {},
   onClearRecommendationStatuses = () => {},
+  recommendationsChatOpen = false,
+  onRecommendationsChatOpenChange = () => {},
 }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [selectedMarket, setSelectedMarket] = useState('China');
+  const [localMarket, setLocalMarket] = useState(null);
+  const selectedMarket = propSelectedMarket ?? localMarket;
+  const setSelectedMarket = onMarketChange ?? setLocalMarket;
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
+  const [chatOpen, setChatOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const historyRef = useRef(null);
+  const historyComparisonRef = useRef(null);
+  const askAiRef = useRef(null);
   const [analysisHistory, setAnalysisHistory] = useState(() => getStoredHistory());
   const [compareIds, setCompareIds] = useState([]);
 
@@ -404,6 +428,12 @@ export default function Dashboard({
     return isValidAnalysis(stored) ? normalizeInsights(stored) : null;
   });
 
+  useEffect(() => {
+    if ((routeStep === 2 || routeStep === 3) && !selectedMarket && analysisRaw?.market) {
+      setSelectedMarket(analysisRaw.market);
+    }
+  }, [analysisRaw, routeStep, selectedMarket, setSelectedMarket]);
+
   // Restore uploaded file from localStorage (browser-local only).
   const [selectedFile, setSelectedFile] = useState(() => {
     const stored = getStoredUpload();
@@ -431,10 +461,9 @@ export default function Dashboard({
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [recommendations, setRecommendations] = useState([]);
-  const [recommendationsSummary, setRecommendationsSummary] = useState(null);
   const [restoring, setRestoring] = useState(false);
 
-  const handleAskAi = async (questionOverride) => {
+  const handleAskAi = async (questionOverride, analysisOverride) => {
     const question = String(questionOverride ?? chatInput).trim();
     if (!question || chatLoading) return;
 
@@ -446,7 +475,7 @@ export default function Dashboard({
     setChatLoading(true);
 
     try {
-      const analysis = analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket };
+      const analysis = analysisOverride || analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket };
       const response = await askQuestion(question, {
         market: selectedMarket,
         analysis,
@@ -501,7 +530,7 @@ export default function Dashboard({
   // Restore analysis on /results or /recommendations if missing (refresh/direct link).
   // Guard: only show results/recommendations when a VALID analysis exists.
   useEffect(() => {
-    if (activeStep === 1) return;
+    if (activeStep === 1 || activeStep === 4) return;
     if (isValidAnalysis(analysisRaw) && insights) return;
 
     let cancelled = false;
@@ -590,13 +619,11 @@ export default function Dashboard({
         const result = await getRecommendations(insightsForRecs);
         if (!cancelled) {
           setRecommendations(normalizeRecommendations(result));
-          setRecommendationsSummary(result?.summary ?? null);
         }
       } catch (error) {
         console.error('Recommendations load error:', error);
         if (!cancelled) {
           setRecommendations([]);
-          setRecommendationsSummary(null);
           setUploadError('AI is unavailable, please try again.');
         }
       } finally {
@@ -615,7 +642,6 @@ export default function Dashboard({
     setFileInvalid(false);
     setSelectedFile(file);
     setRecommendations([]);
-    setRecommendationsSummary(null);
 
     try {
       const content = await file.text();
@@ -653,6 +679,11 @@ export default function Dashboard({
   const handleAnalyze = async () => {
     if (loading) return;
 
+    if (!selectedMarket) {
+      setUploadError('Please select a target market before analyzing.');
+      return;
+    }
+
     if (!selectedFile || selectedFile.size === 0 || !fileContent) {
       setUploadError('File is empty. Please upload again.');
       return;
@@ -685,7 +716,6 @@ export default function Dashboard({
       setDateRangeError('');
       setExportError('');
       setRecommendations([]);
-      setRecommendationsSummary(null);
       storeAnalysis(analysisResult); // local cache
       const historyEntry = makeHistoryEntry(analysisResult, normalizedInsights, selectedMarket);
       setAnalysisHistory(saveHistoryEntry(historyEntry));
@@ -738,6 +768,11 @@ export default function Dashboard({
   const handleUseSampleData = async () => {
     if (loading) return;
 
+    if (!selectedMarket) {
+      setUploadError('Please select a target market before loading sample data.');
+      return;
+    }
+
     setUploadError('');
     setLoading(true);
     try {
@@ -757,7 +792,6 @@ export default function Dashboard({
       setDateRangeError('');
       setExportError('');
       setRecommendations([]);
-      setRecommendationsSummary(null);
       storeAnalysis(sampleResult); // local cache
       const historyEntry = makeHistoryEntry(sampleResult, normalizedInsights, selectedMarket);
       setAnalysisHistory(saveHistoryEntry(historyEntry));
@@ -800,6 +834,7 @@ export default function Dashboard({
 
   const handleStartOver = () => {
     onClearRecommendationStatuses();
+    setSelectedMarket(null);
     setSelectedFile(null);
     setFileContent('');
     setUploadError('');
@@ -810,7 +845,6 @@ export default function Dashboard({
     setDateRangeError('');
     setExportError('');
     setRecommendations([]);
-    setRecommendationsSummary(null);
     setLoading(false);
     setLoadingRecommendations(false);
     clearStoredUpload();
@@ -827,7 +861,6 @@ export default function Dashboard({
     navigate('/');
   };
 
-  const step = STEP_COPY[activeStep] || STEP_COPY[1];
   const displayInsights = insights || normalizeInsights({});
   const displayRecommendations = recommendations;
   const analysisScope = getAnalysisScope(analysisRaw);
@@ -872,11 +905,6 @@ export default function Dashboard({
   const filteredKpis = useCsvData
     ? aggregatedCsvInsights.kpis
     : summarizeTrend(filteredTrend, isFullDateRange ? displayInsights.kpis : null);
-  const filteredBestChannel = useCsvData
-    ? aggregatedCsvInsights.bestChannel
-    : isFullDateRange
-      ? displayInsights.bestChannel
-      : null;
   const comparisonDeltas = getPeriodComparisons(filteredTrend);
   const channelEmptyMessage =
     !useCsvData && !isFullDateRange
@@ -1028,10 +1056,89 @@ export default function Dashboard({
     return d.toLocaleString();
   };
 
+  const formatHistoryDateCompact = (value) => {
+    if (!value) return 'Unknown date';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    return d.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
   const formatRoi = (value) => {
     const n = Number(value);
-    if (!Number.isFinite(n)) return 'N/A';
-    return `${n.toFixed(2)}x`;
+    if (!hasNumericValue(value)) return 'N/A';
+    return `${n.toFixed(2)}%`;
+  };
+
+  const formatComparisonValue = (value) =>
+    hasNumericValue(value)
+      ? Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })
+      : 'N/A';
+
+  const exportHistoryCsv = (entries = analysisHistory) => {
+    setExportError('');
+    if (entries.length === 0) {
+      setExportError('There are no saved analyses to export.');
+      return;
+    }
+
+    const headers = [
+      'Market',
+      'Dataset',
+      'Saved At',
+      'Spend',
+      'Revenue',
+      'ROI',
+      'Conversions',
+      'Top Channel',
+      'Approved Recommendations',
+      'Pending Review',
+      'Rejected Recommendations',
+      'Later',
+    ];
+    const rows = entries.map((entry) => {
+      const normalized = normalizeInsights(entry.analysis);
+      const topChannel = normalized.bestChannel ||
+        [...normalized.channelData].sort((a, b) => (b.revenue ?? -Infinity) - (a.revenue ?? -Infinity))[0]?.channel;
+      const decisions = getDecisionCounts(entry);
+      return {
+        Market: getMarketKey(entry.market || entry.analysis?.market),
+        Dataset: entry.fileName || 'Uploaded data',
+        'Saved At': formatHistoryDate(entry.createdAt),
+        Spend: normalized.kpis.totalSpend,
+        Revenue: normalized.kpis.totalRevenue,
+        ROI: normalized.kpis.roi,
+        Conversions: normalized.kpis.conversions,
+        'Top Channel': topChannel || '',
+        'Approved Recommendations': decisions?.approved ?? '',
+        'Pending Review': decisions?.pending ?? '',
+        'Rejected Recommendations': decisions?.rejected ?? '',
+        Later: decisions?.later ?? '',
+      };
+    });
+
+    try {
+      const blob = new Blob([toCsvString(rows, headers)], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const baseName = entries.length === 1
+        ? String(entries[0].fileName || 'analysis').replace(/\.[^.]+$/, '').replace(/[^a-z0-9-_]+/gi, '-')
+        : 'analysis-history';
+      link.href = url;
+      link.download = `${baseName}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error('Analysis history export failed:', error);
+      setExportError('Could not export analysis history. Please try again.');
+    }
   };
 
   const handleReopenAnalysis = (entry) => {
@@ -1041,13 +1148,12 @@ export default function Dashboard({
     onClearRecommendationStatuses();
     setAnalysisRaw(analysis);
     setInsights(normalized);
-    setSelectedMarket(entry?.market || analysis?.market || 'China');
+    setSelectedMarket(entry?.market || analysis?.market || null);
     setSelectedDateRange(null);
     setDatePickerOpen(false);
     setDateRangeError('');
     setExportError('');
     setRecommendations([]);
-    setRecommendationsSummary(null);
     setChatMessages([]);
     setChatError('');
     storeAnalysis(analysis);
@@ -1071,110 +1177,159 @@ export default function Dashboard({
   const compareB = compareItems[1] ? normalizeInsights(compareItems[1].analysis) : null;
   const compareRows = compareA && compareB
     ? [
-        ['Revenue', compareA.kpis?.revenue, compareB.kpis?.revenue],
-        ['Spend', compareA.kpis?.spend, compareB.kpis?.spend],
+        ['Revenue', compareA.kpis?.totalRevenue, compareB.kpis?.totalRevenue],
+        ['Spend', compareA.kpis?.totalSpend, compareB.kpis?.totalSpend],
         ['ROI', compareA.kpis?.roi, compareB.kpis?.roi],
         ['Conversions', compareA.kpis?.conversions, compareB.kpis?.conversions],
         ['CTR', compareA.kpis?.ctr, compareB.kpis?.ctr],
-        ['CPA', compareA.kpis?.cpa, compareB.kpis?.cpa],
+        ['Cost per conversion', compareA.kpis?.costPerConversion, compareB.kpis?.costPerConversion],
       ].map(([label, a, b]) => {
         const na = Number(a);
         const nb = Number(b);
-        const valid = Number.isFinite(na) && Number.isFinite(nb);
+        const valid = hasNumericValue(a) && hasNumericValue(b);
         return { label, a, b, delta: valid ? nb - na : null };
       })
     : [];
+  const sortedHistory = [...analysisHistory].sort(
+    (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime(),
+  );
+  const marketHistory = Object.keys(MARKET_INFO).map((market) => {
+    const entry = sortedHistory.find(
+      (item) => getMarketKey(item.market || item.analysis?.market) === market,
+    );
+    const normalized = entry ? normalizeInsights(entry.analysis) : null;
+    const topChannel = normalized?.bestChannel ||
+      [...(normalized?.channelData || [])].sort((a, b) => (b.revenue ?? -Infinity) - (a.revenue ?? -Infinity))[0]?.channel;
+    const topChannelData = normalized?.channelData.find((channel) => channel.channel === topChannel);
+    return { market, entry, normalized, topChannel, topChannelRoi: topChannelData?.roi };
+  });
+  const currentAnalysisScope = getAnalysisScope(analysisRaw);
 
+  const getDecisionCounts = (entry) => {
+    const scope = getAnalysisScope(entry.analysis);
+    const statuses =
+      entry.recommendationStatuses ||
+      entry.recommendation_statuses ||
+      entry.analysis?.recommendation_statuses ||
+      (scope && scope === currentAnalysisScope ? recommendationStatusesByScope[scope] : null);
+    if (!statuses || typeof statuses !== 'object' || Array.isArray(statuses)) return null;
+
+    const values = Object.values(statuses).map((value) =>
+      String(value?.status ?? value).toLowerCase(),
+    );
+    if (values.length === 0) return null;
+    const approved = values.filter((value) => value === 'approved' || value === 'approve').length;
+    const rejected = values.filter((value) => value === 'rejected' || value === 'reject').length;
+    const later = values.filter((value) => value === 'later' || value === 'review').length;
+    const total = Array.isArray(entry.analysis?.recommendations)
+      ? entry.analysis.recommendations.length
+      : null;
+    const pending = total === null ? null : Math.max(0, total - approved - rejected - later);
+    return { approved, rejected, later, pending };
+  };
+
+
+  useEffect(() => {
+    if (!sidebarAction?.type) return;
+    if (sidebarAction.type === 'history') {
+      setHistoryOpen(true);
+      setTimeout(() => historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    } else if (sidebarAction.type === 'ask-ai') {
+      setChatOpen(true);
+      setTimeout(() => askAiRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    } else if (sidebarAction.type === 'export') {
+      if (activeStep === 3) {
+        document.getElementById('recommendations-export-btn')?.click();
+      } else {
+        handleExportInsights();
+      }
+    }
+    onSidebarActionHandled();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sidebarAction?.nonce]);
   return (
-    <main
-      className={`mx-auto flex w-full flex-col gap-8 px-6 py-8 xl:gap-[44px] xl:pt-10 xl:pb-10 ${
-        isRecommendationsStep
-          ? 'max-w-[992px] lg:px-0'
-          : activeStep === 2
-            ? 'max-w-[1400px] xl:px-7'
-            : 'max-w-[1400px] xl:px-0'
-      }`}
-    >
-      <div
-        className={`card fade-in rounded-full p-3 shadow-[0_8px_20px_rgba(28,36,32,0.10)] sm:px-4 sm:py-4 xl:px-6 xl:py-[21px] ${
-          isRecommendationsStep
-            ? 'relative left-1/2 w-[calc(100vw-48px)] max-w-[1070px] -translate-x-1/2'
-            : 'mx-auto w-full max-w-[1070px]'
-        }`}
-      >
-        <StepIndicator
-          currentStep={activeStep}
-          completedSteps={completedSteps}
-          onStepChange={handleStepChange}
-        />
-      </div>
-
-      <div className="fade-in grid gap-4 md:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
-        <div className="rounded-2xl border border-border bg-white p-4">
-          <label htmlFor="market-select" className="block text-sm font-medium text-muted">
-            Target Market
-          </label>
-          <select
-            id="market-select"
-            value={selectedMarket}
-            onChange={(e) => setSelectedMarket(e.target.value)}
-            className="mt-2 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-medium text-text outline-none focus:border-primary"
-          >
-            {MARKETS.map((market) => (
-              <option key={market.value} value={market.value}>
-                {market.label}
-              </option>
-            ))}
-          </select>
-          <p className="mt-3 text-sm text-muted">
-            Selected market: <span className="font-semibold text-text">{selectedMarket}</span>
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-[#DCE8E2] bg-[#F7FAF8] p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">Market Focus</p>
-              <p className="mt-2 text-base font-semibold text-text">{selectedMarket}</p>
-              <p className="mt-1 text-sm text-muted">
-                {MARKETS.find((m) => m.value === selectedMarket)?.info}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setHistoryOpen((v) => !v)}
-              className="inline-flex h-9 items-center rounded-lg border border-primary/25 bg-white px-3 text-xs font-semibold text-primary hover:bg-primary/5"
-            >
-              {historyOpen ? 'Hide History' : 'History'}
-            </button>
+    <main className={`mx-auto flex w-full max-w-[1320px] flex-col gap-4 px-1.5 ${activeStep === 4 ? 'pt-9 pr-[36px] pb-1' : 'py-10 pr-[21px]'}`}>
+      {activeStep === 1 && (
+        <>
+          <div className="fade-in ml-[30px]">
+            <h1 className="text-[32px] leading-[1.15] font-normal tracking-[-0.02em] text-[#1C1C1C]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>
+              Configure Market &amp; Campaign Dataset
+            </h1>
+            <p className="mt-1 max-w-3xl text-[13px] leading-6 text-[#555650]">
+              Select a Maison Allélique target market and upload or choose a synthetic dataset to begin intelligence analysis.
+            </p>
           </div>
-        </div>
-      </div>
+
+          <section className="fade-in mt-3.5 rounded-xl border border-[#E8E5DF] bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <p className="text-[11px] font-semibold tracking-[0.16em] text-[#B9975B]">01 • SELECT TARGET MARKET</p>
+            <p className="mt-1 text-xs text-[#666862]">Review positioning and specific luxury audience dynamics</p>
+
+            <div className="mt-4 grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
+              {[
+                { value: 'China', desc: 'Ultra-luxury gifting, Xiaohongshu & Tmall Luxury Pavilion, Tier-1 cities focus' },
+                { value: 'United Kingdom (London)', desc: 'Exclusive boutique, Harrods, high-net-worth VIP clienteling' },
+                { value: 'Chile', desc: 'Emerging luxury niche, private tastings, Santiago exclusive retail' },
+                { value: 'United States', desc: 'Multi-city flagship, luxury ecommerce, independent boutique partners' },
+              ].map((market) => {
+                const active = selectedMarket === market.value;
+                return (
+                  <button
+                    key={market.value}
+                    type="button"
+                    aria-label={`Select ${market.value} market`}
+                    aria-pressed={active}
+                    onClick={() => setSelectedMarket(market.value)}
+                    className={`min-h-[84px] rounded-lg border px-3 py-2.5 text-left transition-all duration-200 ${
+                      active
+                        ? 'border-[#7FA98C] bg-[#F3F8F5] shadow-[0_0_0_1px_rgba(127,169,140,0.25)]'
+                        : 'border-[#E8E5DF] bg-white hover:border-[#D8D4CD]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <MarketFlag market={market.value} className="h-[18px] w-[27px]" />
+                      <p className="min-w-0 truncate text-[12px] font-semibold leading-4 text-[#202522]">
+                        {market.value}
+                      </p>
+                      {active && (
+                        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-[#806B3E]">
+                          <span className="text-[#806B3E]">✓</span>
+                          Selected
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[10px] leading-[1.45] text-[#555650]">{market.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
 
       {historyOpen && (
-        <section className="fade-in card rounded-2xl p-4 sm:p-5">
+        <section ref={historyRef} id="history-section" className="fade-in rounded-2xl border border-[#E8E5DF] bg-white p-5 shadow-sm">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">History</p>
-              <h3 className="mt-1 text-lg font-semibold text-text">Previous analyses</h3>
-              <p className="mt-1 text-sm text-muted">Reopen a past analysis or select two to compare KPIs.</p>
+              <p className="text-[11px] font-semibold tracking-[0.16em] text-[#B9975B]">ANALYSIS HISTORY</p>
+              <h3 className="mt-1 text-lg font-semibold text-[#1C1C1C]">Previous analyses</h3>
+              <p className="mt-1 text-sm text-[#7B7F86]">Reopen a past analysis or select two to compare KPIs.</p>
             </div>
             {compareIds.length > 0 && (
-              <button type="button" className="btn-secondary !px-3 !py-2 text-xs" onClick={() => setCompareIds([])}>
+              <button type="button" className="inline-flex h-9 items-center rounded-lg border border-[#DAD7D1] bg-white px-3 text-xs font-medium text-[#3A3A3A]" onClick={() => setCompareIds([])}>
                 Clear compare ({compareIds.length})
               </button>
             )}
           </div>
 
           {analysisHistory.length === 0 ? (
-            <div className="mt-4 rounded-xl border border-dashed border-border bg-background/40 px-4 py-4 text-sm text-muted">
+            <div className="mt-4 rounded-xl border border-dashed border-[#DAD7D1] bg-[#FAF9F6] px-4 py-4 text-sm text-[#7B7F86]">
               No saved analyses yet. Run an analysis and it will appear here automatically.
             </div>
           ) : (
             <div className="mt-4 overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b border-border text-xs uppercase tracking-[0.06em] text-muted">
+                  <tr className="border-b border-[#E8E5DF] text-xs uppercase tracking-[0.06em] text-[#8A8F96]">
                     <th className="px-2 py-2">Market</th>
                     <th className="px-2 py-2">File</th>
                     <th className="px-2 py-2">Date</th>
@@ -1186,31 +1341,15 @@ export default function Dashboard({
                   {analysisHistory.map((item) => {
                     const selectedForCompare = compareIds.includes(item.id);
                     return (
-                      <tr key={item.id} className="border-b border-border/60 align-middle">
-                        <td className="px-2 py-3 text-text">{item.market || 'Unknown'}</td>
-                        <td className="px-2 py-3 text-text">{item.fileName || 'Uploaded data'}</td>
-                        <td className="px-2 py-3 text-muted">{formatHistoryDate(item.createdAt)}</td>
-                        <td className="px-2 py-3 font-medium text-text">{formatRoi(item.roi)}</td>
+                      <tr key={item.id} className="border-b border-[#EFEEEA] align-middle">
+                        <td className="px-2 py-3 text-[#2B2B2B]">{item.market || 'Unknown'}</td>
+                        <td className="px-2 py-3 text-[#2B2B2B]">{item.fileName || 'Uploaded data'}</td>
+                        <td className="px-2 py-3 text-[#7B7F86]">{formatHistoryDate(item.createdAt)}</td>
+                        <td className="px-2 py-3 font-medium text-[#2B2B2B]">{formatRoi(item.roi)}</td>
                         <td className="px-2 py-3">
                           <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleReopenAnalysis(item)}
-                              className="rounded-lg border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10"
-                            >
-                              Reopen
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => toggleCompare(item.id)}
-                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
-                                selectedForCompare
-                                  ? 'border-primary bg-primary text-white'
-                                  : 'border-border bg-white text-text hover:bg-primary/5'
-                              }`}
-                            >
-                              {selectedForCompare ? 'Selected' : 'Compare'}
-                            </button>
+                            <button type="button" onClick={() => handleReopenAnalysis(item)} className="rounded-lg border border-[#CFE0D6] bg-[#F3F8F5] px-2.5 py-1.5 text-xs font-semibold text-[#1E3A2F] hover:bg-[#EAF2EC]">Reopen</button>
+                            <button type="button" onClick={() => toggleCompare(item.id)} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'}`}>{selectedForCompare ? 'Selected' : 'Compare'}</button>
                           </div>
                         </td>
                       </tr>
@@ -1222,28 +1361,23 @@ export default function Dashboard({
           )}
 
           {compareItems.length === 2 && (
-            <div className="mt-5 rounded-xl border border-border bg-background/30 p-4">
-              <h4 className="text-sm font-semibold text-text">Comparison (A vs B)</h4>
-              <p className="mt-1 text-xs text-muted">
-                A: {compareItems[0].fileName} ({compareItems[0].market}) · B: {compareItems[1].fileName} ({compareItems[1].market})
-              </p>
+            <div className="mt-5 rounded-xl border border-[#E8E5DF] bg-[#FAF9F6] p-4">
+              <h4 className="text-sm font-semibold text-[#1C1C1C]">Comparison (A vs B)</h4>
+              <p className="mt-1 text-xs text-[#7B7F86]">A: {compareItems[0].fileName} ({compareItems[0].market}) · B: {compareItems[1].fileName} ({compareItems[1].market})</p>
               <div className="mt-3 overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
                   <thead>
-                    <tr className="border-b border-border text-xs uppercase tracking-[0.06em] text-muted">
-                      <th className="px-2 py-2">KPI</th>
-                      <th className="px-2 py-2">A</th>
-                      <th className="px-2 py-2">B</th>
-                      <th className="px-2 py-2">Difference (B - A)</th>
+                    <tr className="border-b border-[#E8E5DF] text-xs uppercase tracking-[0.06em] text-[#8A8F96]">
+                      <th className="px-2 py-2">KPI</th><th className="px-2 py-2">A</th><th className="px-2 py-2">B</th><th className="px-2 py-2">Difference (B - A)</th>
                     </tr>
                   </thead>
                   <tbody>
                     {compareRows.map((row) => (
-                      <tr key={row.label} className="border-b border-border/60">
-                        <td className="px-2 py-2 font-medium text-text">{row.label}</td>
-                        <td className="px-2 py-2 text-muted">{Number.isFinite(Number(row.a)) ? Number(row.a).toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'N/A'}</td>
-                        <td className="px-2 py-2 text-muted">{Number.isFinite(Number(row.b)) ? Number(row.b).toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'N/A'}</td>
-                        <td className={`px-2 py-2 font-medium ${row.delta == null ? 'text-muted' : row.delta > 0 ? 'text-success' : row.delta < 0 ? 'text-error' : 'text-muted'}`}>
+                      <tr key={row.label} className="border-b border-[#EFEEEA]">
+                        <td className="px-2 py-2 font-medium text-[#2B2B2B]">{row.label}</td>
+                        <td className="px-2 py-2 text-[#7B7F86]">{formatComparisonValue(row.a)}</td>
+                        <td className="px-2 py-2 text-[#7B7F86]">{formatComparisonValue(row.b)}</td>
+                        <td className={`px-2 py-2 font-medium ${row.delta == null ? 'text-[#7B7F86]' : row.delta > 0 ? 'text-[#2E7D5B]' : row.delta < 0 ? 'text-[#C2413A]' : 'text-[#7B7F86]'}`}>
                           {row.delta == null ? 'N/A' : `${row.delta > 0 ? '+' : ''}${row.delta.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
                         </td>
                       </tr>
@@ -1251,162 +1385,6 @@ export default function Dashboard({
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {!isRecommendationsHeader && (
-        <section
-          className={
-            isInsightsHeader || isUploadHeader
-              ? `fade-in relative z-20 flex flex-col rounded-2xl border border-border bg-white/70 ${
-                  isUploadHeader
-                    ? 'mx-3 gap-5 px-5 py-3 sm:mx-5 sm:px-8 sm:py-4 md:gap-12 lg:mx-8 lg:gap-16 lg:px-10'
-                    : 'gap-4 p-3 sm:p-4'
-                } md:flex-row md:items-center md:justify-between`
-              : 'fade-in max-w-3xl space-y-1.5 sm:space-y-2'
-          }
-        >
-          <div className={isInsightsHeader || isUploadHeader ? 'min-w-0 flex-1' : ''}>
-            {!isRecommendationsStep && (
-              <p
-                className={
-                  isInsightsHeader || isUploadHeader
-                    ? 'mb-2 inline-flex max-w-full items-center rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-semibold leading-relaxed uppercase tracking-[0.08em] text-primary sm:text-[11px]'
-                    : 'text-xs font-semibold leading-relaxed uppercase tracking-[0.12em] text-primary sm:text-sm'
-                }
-              >
-                {isInsightsHeader ? step.kicker.replace(' - ', ' • ') : step.kicker}
-              </p>
-            )}
-            <h1
-              className={
-                isInsightsHeader || isUploadHeader
-                  ? 'text-xl font-bold leading-tight text-text sm:text-2xl xl:text-[26px]'
-                  : 'text-2xl font-bold leading-tight text-text sm:text-3xl xl:text-[2rem]'
-              }
-            >
-              {step.title}
-            </h1>
-            <p
-              className={
-                isInsightsHeader || isUploadHeader
-                  ? 'mt-1 text-xs leading-5 text-muted sm:text-sm'
-                  : 'max-w-[800px] text-sm leading-6 text-muted sm:text-base'
-              }
-            >
-              {step.description}
-            </p>
-          </div>
-
-          {isUploadHeader && (
-            <div className="flex shrink-0 items-center justify-end">
-              <button
-                type="button"
-                onClick={downloadSampleCsv}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 text-xs font-semibold text-text transition-colors hover:bg-primary/10 sm:text-sm"
-              >
-                <FileText size={16} className="text-primary" />
-                View Sample CSV
-              </button>
-            </div>
-          )}
-
-          {isInsightsHeader && (
-            <div className="flex flex-col gap-2 md:items-end">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="relative min-w-0 flex-1 md:flex-none">
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  aria-expanded={datePickerOpen}
-                  onClick={() => (datePickerOpen ? setDatePickerOpen(false) : openDatePicker())}
-                  disabled={!defaultDateRange.start || !defaultDateRange.end}
-                  className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-2 rounded-lg border border-border bg-primary/5 px-3 text-xs font-semibold text-text transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm md:w-auto"
-                >
-                  <CalendarDays size={16} className="shrink-0 text-primary" />
-                  <span className="truncate">{rangeLabel || 'Date range unavailable'}</span>
-                </button>
-
-                {datePickerOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Select date range"
-                    className="absolute left-0 right-auto top-full z-30 mt-2 w-[min(22rem,calc(100vw-3.5rem))] rounded-xl border border-border bg-white p-4 shadow-xl md:left-auto md:right-0 md:w-[min(22rem,calc(100vw-2rem))]"
-                  >
-                    <p className="text-sm font-semibold text-text">Choose a date range</p>
-                    <div className="mt-3 grid grid-cols-2 gap-3">
-                      <label className="space-y-1 text-xs font-medium text-muted">
-                        Start date
-                        <input
-                          type="date"
-                          aria-label="Start date"
-                          value={draftDateRange.start}
-                          onChange={(event) => {
-                            setDraftDateRange((range) => ({ ...range, start: event.target.value }));
-                            setDateRangeError('');
-                          }}
-                          className="h-10 w-full rounded-lg border border-border bg-background px-2 text-xs text-text"
-                        />
-                      </label>
-                      <label className="space-y-1 text-xs font-medium text-muted">
-                        End date
-                        <input
-                          type="date"
-                          aria-label="End date"
-                          value={draftDateRange.end}
-                          onChange={(event) => {
-                            setDraftDateRange((range) => ({ ...range, end: event.target.value }));
-                            setDateRangeError('');
-                          }}
-                          className="h-10 w-full rounded-lg border border-border bg-background px-2 text-xs text-text"
-                        />
-                      </label>
-                    </div>
-                    {dateRangeError && (
-                      <p role="alert" className="mt-3 text-xs leading-5 text-error">
-                        {dateRangeError}
-                      </p>
-                    )}
-                    <div className="mt-4 flex justify-end gap-2">
-                      <button
-                        type="button"
-                        className="btn-secondary px-3 py-2 text-xs"
-                        onClick={() => {
-                          setDatePickerOpen(false);
-                          setDateRangeError('');
-                        }}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-primary px-3 py-2 text-xs"
-                        onClick={applyDateRange}
-                      >
-                        Apply
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={exportInsights}
-                disabled={restoring || !hasAnalysis}
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text transition-colors hover:bg-background disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white sm:text-sm"
-              >
-                <Download size={16} className="text-primary" />
-                Export
-              </button>
-            </div>
-            {(exportError || (hasCsvContent && parsedCsv.error)) && (
-              <p role="alert" className="max-w-sm text-xs leading-5 text-error">
-                {exportError || parsedCsv.error}
-              </p>
-            )}
             </div>
           )}
         </section>
@@ -1426,6 +1404,7 @@ export default function Dashboard({
               setFileInvalid(false);
             }}
             loading={loading}
+            marketSelected={Boolean(selectedMarket)}
             onUseSampleData={handleUseSampleData}
           />
 
@@ -1442,7 +1421,7 @@ export default function Dashboard({
       )}
 
       {activeStep === 2 && (
-        <div className="fade-in space-y-6">
+        <div className="fade-in ml-[30px] flex flex-col gap-4">
           {restoring ? (
             <div className="card p-10 text-center text-sm text-muted">Loading analysis...</div>
           ) : !hasAnalysis ? (
@@ -1461,143 +1440,200 @@ export default function Dashboard({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="rounded-xl border border-border bg-white px-4 py-2 text-sm text-muted">
-                  Showing insights for{' '}
-                  <span className="font-semibold text-text">
-                    {analysisRaw?.file_name || analysisRaw?.filename || selectedFile?.name || 'Uploaded data'}
-                  </span>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h1 className="text-[32px] leading-[1.15] font-normal tracking-[-0.02em] text-[#1C1C1C]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>
+                    Performance Insights — {selectedMarket}
+                  </h1>
+                  <p className="mt-1 text-[13px] leading-5 text-[#555650]">
+                    Calculated campaign metrics and interactive intelligence for{' '}
+                    <span className="font-medium text-[#383B37]">
+                      {analysisRaw?.file_name || analysisRaw?.filename || selectedFile?.name || 'Uploaded data'}
+                    </span>
+                  </p>
                 </div>
-                <button type="button" className="btn-secondary" onClick={() => navigate('/')}>
-                  <ArrowLeft size={18} />
-                  Back to Upload
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[12px] font-medium text-[#30332F] shadow-[0_1px_2px_rgba(28,36,32,0.04)] transition-colors hover:bg-[#F8F7F4]"
+                    onClick={() => navigate('/')}
+                  >
+                    <ArrowLeft size={15} />
+                    Back to Setup
+                  </button>
+                  {!chatOpen && (
+                    <button
+                      type="button"
+                      aria-label="Ask AMIA chat closed. Open chat"
+                      aria-expanded={false}
+                      aria-controls="ask-amia-panel"
+                      onClick={() => setChatOpen(true)}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#123B30] px-3.5 text-[12px] font-medium text-white shadow-sm transition-colors hover:bg-[#1B4D3E]"
+                    >
+                      <Sparkles size={15} className="text-[#D5BE8A]" />
+                      Ask AMIA
+                      <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] text-[#EEF4F0]">
+                        Chat Closed · Open
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <KpiCards kpis={filteredKpis} comparisons={comparisonDeltas} />
 
-              <div className="card fade-in rounded-2xl p-5 sm:p-6">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">Ask AI</p>
-                    <h3 className="mt-1 text-lg font-semibold text-text">Chat about this analysis</h3>
-                    <p className="mt-1 text-sm text-muted">
-                      Ask a question about your results for <span className="font-medium text-text">{selectedMarket}</span>.
-                    </p>
-                  </div>
-                </div>
+              <div className={`grid min-w-0 items-stretch gap-3.5 ${chatOpen ? 'xl:grid-cols-[minmax(0,356px)_minmax(0,1fr)]' : 'grid-cols-1'}`}>
+                <ChartsSection
+                  channelData={filteredChannelData}
+                  weeklyTrend={filteredTrend}
+                  channelEmptyMessage={channelEmptyMessage}
+                  compact={chatOpen}
+                />
 
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {[
-                    'Which market is performing best?',
-                    'Where are we spending inefficiently?',
-                    'Which campaign should receive more attention?',
-                    'What should Maison Allelique consider doing next?',
-                  ].map((suggestion) => (
-                    <button
-                      key={suggestion}
-                      type="button"
-                      onClick={() => handleAskAi(suggestion)}
-                      disabled={chatLoading}
-                      className="rounded-full border border-border bg-white px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-primary/5 disabled:opacity-60"
-                    >
-                      {suggestion}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="mt-4 space-y-3">
-                  {chatMessages.length === 0 && !chatLoading && (
-                    <div className="rounded-xl border border-dashed border-border bg-background/40 px-4 py-4 text-sm text-muted">
-                      Ask about this analysis to get evidence-based guidance.
+                {chatOpen && (
+                  <section
+                    ref={askAiRef}
+                    id="ask-amia-panel"
+                    aria-label={`Ask AMIA about ${selectedMarket} campaign performance`}
+                    className="card flex h-[420px] min-h-[420px] min-w-0 flex-col overflow-hidden rounded-xl"
+                  >
+                    <div className="flex min-h-[43px] items-center justify-between gap-2 border-b border-[#ECEAE5] px-3.5 py-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Sparkles size={16} className="shrink-0 text-[#B9975B]" />
+                        <h2 className="truncate text-[13px] font-medium text-[#1C1C1C]">
+                          Ask AMIA — Interactive Marketing Intelligence ({selectedMarket} Market)
+                        </h2>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-md border border-[#E6E2D9] bg-[#F8F7F4] px-2 py-1 text-[9px] font-medium text-[#454943]">
+                          <span className="text-[#315D4A]">✓</span>
+                          Evidence Grounded · Gemini 3.5 Flash Lite
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Close AMIA chat"
+                          aria-expanded={true}
+                          aria-controls="ask-amia-panel"
+                          onClick={() => setChatOpen(false)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#777B75] transition-colors hover:bg-[#F2F1ED] hover:text-[#1C1C1C]"
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
                     </div>
-                  )}
 
-                  {chatMessages.map((msg, index) => (
-                    <div
-                      key={`${msg.role}-${index}`}
-                      className={`rounded-xl px-4 py-3 text-sm ${
-                        msg.role === 'user'
-                          ? 'ml-auto max-w-[90%] bg-primary text-white'
-                          : msg.isError
-                            ? 'border border-error/20 bg-error/5 text-error'
-                            : 'border border-border bg-white text-text'
-                      }`}
-                    >
-                      {msg.role === 'assistant' && !msg.isError ? (
-                        <div className="space-y-2 whitespace-pre-wrap">
-                          {String(msg.content)}
+                    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#FDFCFA] px-3.5 py-3">
+                      {chatMessages.length === 0 && !chatLoading && (
+                        <div className="rounded-lg border border-dashed border-[#E3E0D9] bg-white px-3.5 py-3 text-[12px] leading-5 text-[#686D67]">
+                          Ask AMIA about this analysis for {selectedMarket}. Answers use the figures in your uploaded campaign data.
                         </div>
-                      ) : (
-                        <div className="whitespace-pre-wrap">{msg.content}</div>
+                      )}
+
+                      {chatMessages.map((msg, index) => (
+                        <div
+                          key={`${msg.role}-${index}`}
+                          className={`max-w-[96%] rounded-lg px-3 py-2.5 text-[11px] leading-[1.55] ${
+                            msg.role === 'user'
+                              ? 'ml-auto bg-[#E4EEE8] text-[#1E2D25]'
+                              : msg.isError
+                                ? 'border border-error/20 bg-error/5 text-error'
+                                : 'border-l-[3px] border-l-[#173F35] bg-white text-[#252925] shadow-[0_1px_3px_rgba(28,36,32,0.04)]'
+                          }`}
+                        >
+                          {msg.role === 'assistant' && !msg.isError ? (
+                            <div className="whitespace-pre-wrap">{String(msg.content)}</div>
+                          ) : (
+                            <div className="whitespace-pre-wrap">{msg.content}</div>
+                          )}
+                        </div>
+                      ))}
+
+                      {chatLoading && (
+                        <div role="status" className="rounded-lg border border-[#E8E5DF] bg-white px-3 py-2.5 text-[11px] text-[#686D67]">
+                          AMIA is thinking…
+                        </div>
                       )}
                     </div>
-                  ))}
 
-                  {chatLoading && (
-                    <div className="rounded-xl border border-border bg-white px-4 py-3 text-sm text-muted">
-                      AI is thinking...
+                    <div className="border-t border-[#ECEAE5] bg-white px-3 py-2.5">
+                      <div className="mb-2 flex flex-wrap gap-1.5">
+                        {[
+                          'Which campaign needs attention?',
+                          'Which market is performing best?',
+                          'What should Maison Allélique consider doing next?',
+                        ].map((suggestion) => (
+                          <button
+                            key={suggestion}
+                            type="button"
+                            onClick={() => handleAskAi(suggestion)}
+                            disabled={chatLoading}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#E4E0D7] bg-white px-2 py-1 text-[9px] leading-3 text-[#343832] transition-colors hover:bg-[#F7F5F0] disabled:opacity-60"
+                          >
+                            <Sparkles size={10} className="text-[#B9975B]" />
+                            {suggestion}
+                          </button>
+                        ))}
+                      </div>
+                      {chatError && !chatLoading && (
+                        <p role="alert" className="mb-2 text-[11px] text-error">{chatError}</p>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={chatInput}
+                          onChange={(e) => setChatInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAskAi();
+                            }
+                          }}
+                          placeholder="Ask AMIA about this analysis (e.g., compare channel ROI)..."
+                          className="h-9 min-w-0 flex-1 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] text-[#30332F] outline-none focus:border-[#173F35]"
+                          disabled={chatLoading}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleAskAi()}
+                          disabled={chatLoading || !chatInput.trim()}
+                          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#123B30] px-3 text-[10px] font-medium text-white transition-colors hover:bg-[#1B4D3E] disabled:cursor-not-allowed disabled:opacity-55"
+                        >
+                          {chatLoading ? 'Thinking…' : 'Send Message'}
+                          <Send size={12} />
+                        </button>
+                      </div>
                     </div>
-                  )}
-                </div>
-
-                {chatError && !chatLoading && (
-                  <p className="mt-3 text-sm text-error">{chatError}</p>
+                  </section>
                 )}
+              </div>
 
-                <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAskAi();
-                      }
-                    }}
-                    placeholder="Ask about this analysis..."
-                    className="w-full flex-1 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text outline-none focus:border-primary"
-                    disabled={chatLoading}
-                  />
+              {!chatOpen && (
+                <div className="flex justify-end border-t border-[#E7E4DE] pt-3">
                   <button
                     type="button"
-                    onClick={() => handleAskAi()}
-                    disabled={chatLoading || !chatInput.trim()}
-                    className="btn-primary !px-5 !py-3"
+                    className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#123B30] px-4 text-[12px] font-medium text-white shadow-sm transition-colors hover:bg-[#1B4D3E]"
+                    onClick={() => navigate('/recommendations')}
                   >
-                    {chatLoading ? 'Thinking...' : 'Send'}
+                    Proceed to Recommendations
+                    <ArrowRight size={16} className="text-[#D5BE8A]" />
                   </button>
                 </div>
-              </div>
-
-              <ChartsSection
-                channelData={filteredChannelData}
-                weeklyTrend={filteredTrend}
-                bestChannel={filteredBestChannel}
-                channelEmptyMessage={channelEmptyMessage}
-              />
-
-              <div className="flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm text-muted">
-                  Ready for the next step? Get simple actions based on these results.
-                </p>
-                <button
-                  type="button"
-                  className="btn-primary relative z-10"
-                  onClick={() => navigate('/recommendations')}
-                >
-                  Next: See AI Recommendations
-                  <ArrowRight size={18} />
-                </button>
-              </div>
+              )}
             </>
           )}
         </div>
       )}
 
       {activeStep === 3 && (
-        <div className="fade-in">
+        <div className={`${recommendationsChatOpen ? '' : 'fade-in '}ml-[30px] space-y-4`}>
+          {(restoring || !hasAnalysis) && (
+            <div>
+            <h1 className="text-[32px] leading-[1.15] font-normal tracking-[-0.02em] text-[#1C1C1C]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>
+              Strategic Recommendations — {selectedMarket}
+            </h1>
+              <p className="mt-1 text-[13px] leading-5 text-[#555650]">Market-specific actionable intelligence grounded in your campaign data.</p>
+            </div>
+          )}
           {restoring ? (
             <div className="card p-10 text-center text-sm text-muted">Loading recommendations...</div>
           ) : !hasAnalysis ? (
@@ -1616,20 +1652,272 @@ export default function Dashboard({
                 onRecommendationStatusChange(analysisScope, recommendationId, status)
               }
               recommendations={displayRecommendations}
-              summary={recommendationsSummary}
               channelData={displayInsights.channelData}
               market={selectedMarket || analysisRaw?.market || ''}
               kpis={filteredKpis || displayInsights?.kpis || {}}
-              kicker={step.kicker}
-              title={step.title}
-              description={step.description}
+              fileName={analysisRaw?.file_name || analysisRaw?.filename || selectedFile?.name || 'Uploaded data'}
+              title="Strategic Recommendations"
               loading={loadingRecommendations}
               canApplyAll={recommendations.length > 0}
               onStartOver={handleStartOver}
               error={uploadError}
               onBack={() => navigate('/results')}
+              onSaveHistory={() => {
+                if (!analysisRaw) return;
+                const historyEntry = makeHistoryEntry(analysisRaw, displayInsights, selectedMarket);
+                setAnalysisHistory(saveHistoryEntry(historyEntry));
+              }}
+              chatOpen={recommendationsChatOpen}
+              onChatOpenChange={onRecommendationsChatOpenChange}
+              chatMessages={chatMessages}
+              chatInput={chatInput}
+              chatLoading={chatLoading}
+              chatError={chatError}
+              onChatInputChange={setChatInput}
+              onAskAi={(question) =>
+                handleAskAi(question, {
+                  ...(analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket }),
+                  recommendations: displayRecommendations,
+                  recommendation_statuses: recommendationStatusesByScope[analysisScope] ?? {},
+                })
+              }
             />
           )}
+        </div>
+      )}
+
+      {activeStep === 4 && (
+        <div className="fade-in ml-[30px] pb-2" aria-label="Analysis history">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="mt-1 text-[32px] leading-[1.15] font-normal tracking-[-0.02em] text-[#1C1C1C]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>
+                Analysis History &amp; Comparison
+              </h1>
+              <p className="mt-1 text-[13px] leading-5 text-[#555650]">
+                Review saved campaign analyses across markets, compare performance, and reopen findings.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleStartOver}
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[12px] font-medium text-[#30332F] hover:bg-[#F8F7F4]"
+              >
+                <Plus size={14} />
+                New Analysis
+              </button>
+              <button
+                type="button"
+                onClick={() => exportHistoryCsv()}
+                disabled={analysisHistory.length === 0}
+                className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#1E3A2F] px-3 text-[12px] font-medium text-white hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Download size={14} />
+                Export History (CSV)
+              </button>
+            </div>
+          </div>
+
+          {exportError && <p role="alert" className="mt-3 rounded-lg border border-[#E6C6C2] bg-[#FFF8F7] px-3 py-2 text-[12px] text-[#9F3933]">{exportError}</p>}
+
+          <section className="mt-9" aria-labelledby="market-comparison-heading">
+            <div className="mb-2.5">
+              <h2 id="market-comparison-heading" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#252A25]">
+                Cross-market performance comparison
+              </h2>
+              <p className="mt-1 text-[11px] text-[#777B75]">Comparative overview across active market intelligence models</p>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+              {marketHistory.map(({ market, entry, normalized, topChannel, topChannelRoi }) => {
+                const kpis = normalized?.kpis;
+                const marketLabel = market === 'United Kingdom (London)' ? 'United Kingdom' : market;
+                const isCurrentSession = Boolean(
+                  entry &&
+                  currentAnalysisScope &&
+                  (entry.id === currentAnalysisScope || getAnalysisScope(entry.analysis) === currentAnalysisScope),
+                );
+                return (
+                  <article key={market} className="min-h-[178px] rounded-lg border border-[#E8E5DF] bg-white p-3 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
+                    <div className="flex items-start justify-between gap-2 border-b border-[#F0EEE9] pb-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <MarketFlag market={market} className="h-[14px] w-[21px]" />
+                        <div className="min-w-0">
+                          <h3 className="truncate text-[12px] font-semibold text-[#202520]">{marketLabel} · {entry ? getCampaignLabel(entry) : 'Campaign performance'}</h3>
+                          {entry && <p className="mt-0.5 truncate text-[9px] text-[#7B7F86]">{entry.fileName || 'Uploaded data'}</p>}
+                        </div>
+                      </div>
+                      {entry && (
+                        <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-medium ${isCurrentSession ? 'bg-[#F4EEE0] text-[#7A6332]' : 'bg-[#F3F8F5] text-[#315D4A]'}`}>
+                          {isCurrentSession ? 'Current Session' : 'Saved'}
+                        </span>
+                      )}
+                    </div>
+
+                    {entry ? (
+                      <>
+                        <div className="mt-2 space-y-1">
+                          {[
+                            ['Total Spend', formatHistoryMoney(kpis?.totalSpend)],
+                            ['Total Revenue', formatHistoryMoney(kpis?.totalRevenue)],
+                            ['Overall ROI', formatRoi(kpis?.roi)],
+                            ['Conversions', hasNumericValue(kpis?.conversions) ? `${Number(kpis.conversions).toLocaleString()} units` : 'N/A'],
+                          ].map(([label, value]) => (
+                            <div key={label} className="flex items-center justify-between gap-2 text-[10px] leading-[15px]">
+                              <span className="text-[#686D67]">{label}</span>
+                              {label === 'Overall ROI' && hasNumericValue(kpis?.roi) ? (
+                                <span className="rounded-full bg-[#E4F2E9] px-2 py-0.5 font-semibold text-[#2E6B4C]">{value}</span>
+                              ) : (
+                                <span className="truncate font-medium text-[#272C27]">{value}</span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        <p className="mt-2 truncate border-t border-[#F0EEE9] pt-1.5 text-[9px] text-[#586158]">
+                          Top Channel: <span className="font-semibold text-[#315D4A]">{topChannel || 'Not available'}</span>{hasNumericValue(topChannelRoi) ? ` (${formatRoi(topChannelRoi)} ROI)` : ''}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="py-12 text-center text-[10px] text-[#8A8F86]">No saved analysis for this market.</p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="mt-9" aria-labelledby="saved-analysis-heading">
+            <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
+              <p id="saved-analysis-heading" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#252A25]">
+                Saved analysis sessions ({analysisHistory.length})
+              </p>
+              {compareIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCompareIds([])}
+                  className="rounded-lg border border-[#DAD7D1] bg-white px-3 py-2 text-[11px] font-medium text-[#3A3A3A] hover:bg-[#FAF9F6]"
+                >
+                  Clear comparison ({compareIds.length})
+                </button>
+              )}
+            </div>
+
+            {analysisHistory.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#DAD7D1] bg-white px-5 py-10 text-center">
+                <p className="text-[14px] font-medium text-[#343832]">No saved analyses yet</p>
+                <p className="mt-1 text-[12px] text-[#7B7F86]">Complete an analysis to see its campaign results and decisions here.</p>
+                <button type="button" onClick={handleStartOver} className="mt-4 rounded-lg bg-[#1E3A2F] px-3 py-2 text-[11px] font-medium text-white">Start an analysis</button>
+              </div>
+            ) : (
+              <div className="space-y-3.5">
+                {sortedHistory.map((item) => {
+                  const selectedForCompare = compareIds.includes(item.id);
+                  const market = getMarketKey(item.market || item.analysis?.market);
+                  const statusCounts = getDecisionCounts(item);
+                  const accent = market === 'China'
+                    ? 'border-l-[#7FA98C]'
+                    : market === 'United Kingdom (London)'
+                      ? 'border-l-[#C9A96E]'
+                      : market === 'Chile'
+                        ? 'border-l-[#C88D7E]'
+                        : 'border-l-[#8A9DA8]';
+                  return (
+                    <article key={item.id} className={`rounded-lg border border-l-4 bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)] ${accent} ${selectedForCompare ? 'border-[#7FA98C] ring-1 ring-[#7FA98C]/30' : 'border-[#E8E5DF]'}`}>
+                      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 flex-nowrap items-center gap-2">
+                            <MarketFlag market={market} />
+                            <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[#252A25]">{market} · {getCampaignLabel(item)}</h3>
+                          </div>
+                          <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[10px] text-[#8A8F86]">
+                            <CalendarDays size={12} />
+                            <span className="shrink-0">Saved {formatHistoryDateCompact(item.createdAt)}</span>
+                            <span className="shrink-0 text-[#C7C4BD]">|</span>
+                            <span className="truncate">{item.fileName || 'Uploaded data'}</span>
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 xl:min-w-[275px] xl:justify-center">
+                          {statusCounts ? (
+                            <>
+                              <span className="rounded-full bg-[#EAF3ED] px-2 py-1 text-[10px] font-medium text-[#2E6B4C]">{statusCounts.approved} Approved</span>
+                              {statusCounts.pending !== null && <span className="rounded-full bg-[#F4F1E9] px-2 py-1 text-[10px] font-medium text-[#78663C]">{statusCounts.pending} Pending Review</span>}
+                              <span className="rounded-full bg-[#F9ECEA] px-2 py-1 text-[10px] font-medium text-[#A34A43]">{statusCounts.rejected} Rejected</span>
+                              {statusCounts.later > 0 && <span className="rounded-full bg-[#EEF1F4] px-2 py-1 text-[10px] font-medium text-[#5D6874]">{statusCounts.later} Later</span>}
+                            </>
+                          ) : (
+                            <span className="rounded-full bg-[#F2F1ED] px-2 py-1 text-[10px] font-medium text-[#777B75]">Decision statuses not saved</span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 xl:justify-end">
+                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'}`}>
+                            {selectedForCompare ? 'Selected' : 'Compare'}
+                          </button>
+                          <button type="button" onClick={() => exportHistoryCsv([item])} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[10px] font-semibold text-[#3A3A3A] hover:bg-[#FAF9F6]">
+                            <Download size={12} />
+                            Export CSV
+                          </button>
+                          <button type="button" onClick={() => handleReopenAnalysis(item)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1E3A2F] bg-[#1E3A2F] px-2.5 text-[10px] font-semibold text-white hover:bg-[#294B3D]">
+                            Reopen Analysis
+                            <ArrowRight size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {compareItems.length === 2 && (
+            <section ref={historyComparisonRef} id="history-comparison" aria-labelledby="history-comparison-title" className="mt-5 rounded-xl border border-[#DDE5DE] bg-white p-4 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-[#B9975B]">SIDE-BY-SIDE REVIEW</p>
+                  <h2 id="history-comparison-title" className="mt-1 text-[18px] font-medium text-[#222720]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>Analysis comparison</h2>
+                  <p className="mt-1 text-[11px] text-[#777B75]">
+                    A: {compareItems[0].fileName} ({getMarketKey(compareItems[0].market)}) · B: {compareItems[1].fileName} ({getMarketKey(compareItems[1].market)})
+                  </p>
+                </div>
+                <button type="button" onClick={() => setCompareIds([])} className="rounded-lg border border-[#DAD7D1] px-3 py-1.5 text-[10px] font-medium text-[#3A3A3A]">Clear</button>
+              </div>
+              <div className="mt-3 overflow-x-auto">
+                <table className="min-w-full text-left text-[11px]">
+                  <thead><tr className="border-b border-[#E8E5DF] text-[9px] uppercase tracking-[0.08em] text-[#8A8F86]"><th className="px-2 py-2">KPI</th><th className="px-2 py-2">Analysis A</th><th className="px-2 py-2">Analysis B</th><th className="px-2 py-2">Difference (B − A)</th></tr></thead>
+                  <tbody>
+                    {compareRows.map((row) => (
+                      <tr key={row.label} className="border-b border-[#EFEEEA]">
+                        <td className="px-2 py-2 font-medium text-[#2B2B2B]">{row.label}</td>
+                        <td className="px-2 py-2 text-[#62685F]">{formatComparisonValue(row.a)}</td>
+                        <td className="px-2 py-2 text-[#62685F]">{formatComparisonValue(row.b)}</td>
+                        <td className={`px-2 py-2 font-medium ${row.delta == null ? 'text-[#7B7F86]' : row.delta > 0 ? 'text-[#2E7D5B]' : row.delta < 0 ? 'text-[#C2413A]' : 'text-[#7B7F86]'}`}>
+                          {row.delta == null ? 'N/A' : `${row.delta > 0 ? '+' : ''}${row.delta.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          <div className="mt-0 flex flex-wrap items-center justify-between gap-3 border-t border-[#E7E4DE] pt-3">
+            <button type="button" onClick={() => navigate('/recommendations')} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] font-medium text-[#3A3A3A] hover:bg-[#FAF9F6]">
+              <ArrowLeft size={14} />
+              Back to Strategic Recommendations
+            </button>
+            <button
+              type="button"
+              disabled={compareItems.length !== 2}
+              onClick={() => historyComparisonRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#1E3A2F] px-3 text-[11px] font-medium text-white hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Compare Selected Markets
+              <ArrowRight size={14} />
+            </button>
+          </div>
         </div>
       )}
     </main>

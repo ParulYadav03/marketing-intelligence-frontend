@@ -29,6 +29,7 @@ describe('Dashboard upload route', () => {
     localStorage.setItem(
       'lastAnalysis:demo-user',
       JSON.stringify({
+        market: 'China',
         kpis: { total_spend: 100, total_revenue: 200 },
         channel_breakdown: [{ channel: 'Meta', spend: 100, revenue: 200 }],
       }),
@@ -66,8 +67,8 @@ describe('Dashboard upload route', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Upload your marketing data')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Analyze Campaign Data' })).toBeTruthy();
+    expect(screen.getByText('Configure Market & Campaign Dataset')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Analyze Campaign Performance' })).toBeTruthy();
     expect(screen.getByTestId('current-path').textContent).toBe('/');
     expect(screen.queryByText('Saved results')).toBeNull();
     expect(screen.queryByText('Completed')).toBeNull();
@@ -90,9 +91,9 @@ describe('Dashboard upload route', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Performance insights')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /Performance Insights — China/ })).toBeTruthy();
     expect(screen.getByTestId('current-path').textContent).toBe('/results');
-    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(screen.getByText(/Calculated campaign metrics and interactive intelligence for/)).toBeTruthy();
   });
 
   it('uses the local analysis before waiting on a pending database restore', async () => {
@@ -118,11 +119,11 @@ describe('Dashboard upload route', () => {
 
     fireEvent.click(screen.getByText('Open saved results'));
 
-    expect(await screen.findByText('Performance insights')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /Performance Insights — China/ })).toBeTruthy();
     expect(getLatestAnalysisFromDb).not.toHaveBeenCalled();
   });
 
-  it('keeps insights export disabled while analysis is restoring', () => {
+  it('does not expose insights export while analysis is restoring', () => {
     localStorage.clear();
 
     render(
@@ -134,7 +135,7 @@ describe('Dashboard upload route', () => {
     );
 
     expect(screen.getByText('Loading analysis...')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Export' }).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
   });
 
   it('blocks analysis when a CSV contains invalid numeric values', async () => {
@@ -155,8 +156,8 @@ describe('Dashboard upload route', () => {
       target: { files: [file] },
     });
 
-    expect(await screen.findByText('Cannot analyze - Invalid marketing file')).toBeTruthy();
+    expect(await screen.findByText('Invalid file, missing required marketing columns')).toBeTruthy();
     expect(screen.getByText(/spend at row 2/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Analyze Campaign Data' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Analyze Campaign Performance' }).disabled).toBe(true);
   });
 });

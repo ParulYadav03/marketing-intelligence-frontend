@@ -55,12 +55,14 @@ describe('App recommendation session state', () => {
       'lastAnalysis:demo-user',
       JSON.stringify({
         client_analysis_id: 'analysis-session',
+        market: 'China',
         kpis: { total_spend: 100, total_revenue: 200 },
         channel_breakdown: [{ channel: 'Google', spend: 100, revenue: 200 }],
       }),
     );
     window.history.replaceState({}, '', '/recommendations');
     getRecommendations.mockClear();
+    askQuestion.mockClear();
   });
 
   afterEach(() => {
@@ -79,7 +81,7 @@ describe('App recommendation session state', () => {
     expect(await screen.findByRole('button', { name: 'Rejected' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to Insights' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Next: See AI Recommendations' }));
+    fireEvent.click(screen.getByRole('button', { name: '3. Recommendations' }));
 
     expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Rejected' })).toBeTruthy();
@@ -89,7 +91,7 @@ describe('App recommendation session state', () => {
     expect(getRecommendations).toHaveBeenCalledTimes(2);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Start New Analysis' }));
-    expect(await screen.findByText('Upload your marketing data')).toBeTruthy();
+    expect(await screen.findByText('Configure Market & Campaign Dataset')).toBeTruthy();
     expect(localStorage.getItem('lastAnalysis:demo-user')).toBeNull();
   });
 
@@ -101,10 +103,10 @@ describe('App recommendation session state', () => {
     });
     render(<App />);
 
-    fireEvent.change(screen.getByPlaceholderText('Ask about this analysis...'), {
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
       target: { value: 'How did Google perform?' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
 
     expect(
       await screen.findByText(/The analysis records \$100 spend and \$200 revenue for Google\./),
@@ -119,5 +121,71 @@ describe('App recommendation session state', () => {
         }),
       }),
     );
+  });
+
+  it('opens and closes the AMIA chat without replacing the insights screen', () => {
+    window.history.replaceState({}, '', '/results');
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close AMIA chat' }));
+    expect(screen.queryByPlaceholderText(/Ask AMIA about this analysis/)).toBeNull();
+    expect(screen.getByRole('heading', { name: /Performance Insights — China/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ask AMIA chat closed. Open chat' }));
+    expect(screen.getByPlaceholderText(/Ask AMIA about this analysis/)).toBeTruthy();
+  });
+
+  it('opens the dedicated Analysis History page from the top-bar action', async () => {
+    window.history.replaceState({}, '', '/recommendations');
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Reopen Previous Analysis/ }));
+
+    expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/history');
+  });
+
+  it('asks the existing AI endpoint with recommendation context from the review screen', async () => {
+    window.history.replaceState({}, '', '/recommendations');
+    askQuestion.mockResolvedValueOnce({
+      answer: 'Scale Search based on the supplied campaign results.',
+      evidence: 'Search generated $200 from $100 in spend.',
+    });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
+    expect(screen.getByRole('button', { name: 'Ask AMIA (Chat Open)' })).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about these recommendations/), {
+      target: { value: 'Why should we scale Search?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+
+    expect(await screen.findByText(/Search generated \$200 from \$100 in spend/)).toBeTruthy();
+    expect(askQuestion).toHaveBeenCalledWith(
+      'Why should we scale Search?',
+      expect.objectContaining({
+        market: 'China',
+        analysis: expect.objectContaining({
+          recommendations: expect.arrayContaining([
+            expect.objectContaining({ title: 'Scale Search' }),
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it('saves the active recommendation analysis to local history', () => {
+    window.history.replaceState({}, '', '/recommendations');
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save to Analysis History' }));
+
+    const savedHistory = JSON.parse(localStorage.getItem('analysisHistory:demo-user'));
+    expect(savedHistory).toHaveLength(1);
+    expect(savedHistory[0]).toMatchObject({
+      market: 'China',
+      analysis: { client_analysis_id: 'analysis-session' },
+    });
+    expect(screen.getByRole('button', { name: 'Saved to Analysis History' })).toBeTruthy();
   });
 });

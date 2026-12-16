@@ -149,7 +149,7 @@ describe('RecommendationsSection', () => {
     expect(within(rejectedCard).getByRole('button', { name: 'Rejected' }).disabled).toBe(true);
     expect(within(laterCard).getByRole('button', { name: 'Later' }).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Export Decisions (CSV)' }));
     expect(createObjectURL).toHaveBeenCalled();
     const csv = blobConstructor.mock.instances[0].parts[0];
     const lines = csv.split('\n');
@@ -173,5 +173,19 @@ describe('RecommendationsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Recommendations' }));
     expect(screen.getByTestId('recommendation-summary').textContent).toContain('Approved: 0');
     expect(screen.getByTestId('recommendation-summary').textContent).toContain('Pending: 3');
+  });
+
+  it('filters recommendations by their review status', () => {
+    render(<RecommendationHarness />);
+    const firstCard = screen.getAllByRole('article').find((card) => card.textContent.includes('Scale Search'));
+    fireEvent.click(within(firstCard).getByRole('button', { name: 'Approve' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approved (1)' }));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.getByText('Scale Search')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pending (2)' }));
+    expect(screen.getAllByRole('article')).toHaveLength(2);
+    expect(screen.queryByText('Scale Search')).toBeNull();
   });
 });
