@@ -458,6 +458,14 @@ export default function Dashboard({
         answer = response;
       } else if (response?.answer || response?.response || response?.message) {
         answer = response.answer || response.response || response.message;
+        const evidence = response.evidence || response.reason;
+        const nextAction = response.next_action || response.nextAction || response.action;
+        if (evidence && !String(answer).includes(evidence)) {
+          answer += `\n\nEvidence:\n${evidence}`;
+        }
+        if (nextAction && !String(answer).includes(nextAction)) {
+          answer += `\n\nNext Action:\n${nextAction}`;
+        }
       } else if (response?.evidence || response?.next_action || response?.nextAction) {
         const evidence = response.evidence || response.reason || '';
         const nextAction = response.next_action || response.nextAction || response.action || '';

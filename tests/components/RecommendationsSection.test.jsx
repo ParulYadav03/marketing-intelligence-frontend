@@ -154,13 +154,9 @@ describe('RecommendationsSection', () => {
     const csv = blobConstructor.mock.instances[0].parts[0];
     const lines = csv.split('\n');
     expect(lines[0]).toBe('Market,KPI Revenue,KPI Spend,KPI ROI,KPI Conversions,KPI CTR,KPI CPA,Recommendation Title,Channel,Priority,Effort,Status,Estimated Impact,Reason');
-    expect(lines[1]).toContain('United Kingdom (London)');
-    expect(lines[1]).toContain('Scale Search');
-    expect(lines[1]).toContain('Approved');
-    expect(lines[2]).toContain('Reduce Social');
-    expect(lines[2]).toContain('Rejected');
-    expect(lines[3]).toContain('Maintain Video');
-    expect(lines[3]).toContain('Later');
+    expect(lines[1]).toBe('United Kingdom (London),1000,400,2.5,120,1.8,3.33,Scale Search,Google,High,,Approved,+$150 revenue,Strong ROI');
+    expect(lines[2]).toBe('United Kingdom (London),1000,400,2.5,120,1.8,3.33,Reduce Social,Meta,Medium,,Rejected,-$40 waste,Low efficiency');
+    expect(lines[3]).toBe('United Kingdom (London),1000,400,2.5,120,1.8,3.33,Maintain Video,YouTube,Low,,Later,Stable,Consistent');
   });
 
   it('keeps decisions across Back to Insights and clears them for a new analysis', () => {

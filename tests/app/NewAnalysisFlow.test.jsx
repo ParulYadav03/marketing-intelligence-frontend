@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
 import { analyzeFile } from '../../src/services/api';
 
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
+  getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
   getRecommendations: vi.fn(async () => ({
     recommendations: [
       {
@@ -86,6 +87,10 @@ describe('consecutive new-analysis flow', () => {
   it('finishes a second analysis with a different CSV after Start New Analysis', async () => {
     const { container } = render(<App />);
 
+    fireEvent.change(screen.getByLabelText('Target Market'), {
+      target: { value: 'Chile' },
+    });
+    expect(screen.getByLabelText('Target Market').value).toBe('Chile');
     fireEvent.change(container.querySelector('input[type="file"]'), {
       target: { files: [makeCsvFile('first.csv', 100, 200)] },
     });
@@ -94,6 +99,7 @@ describe('consecutive new-analysis flow', () => {
 
     await screen.findByText('Performance insights');
     expect(screen.getByText('first.csv')).toBeTruthy();
+    expect(analyzeFile).toHaveBeenCalledWith(expect.any(File), { market: 'Chile' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Next: See AI Recommendations' }));
     await screen.findByText('Review Search');
@@ -111,5 +117,37 @@ describe('consecutive new-analysis flow', () => {
     const spendLabel = screen.getByText('Total Spend');
     expect(within(spendLabel.closest('article')).getByText('$700.00')).toBeTruthy();
     expect(analyzeFile.mock.calls.map(([file]) => file.name)).toEqual(['first.csv', 'second.csv']);
+  });
+
+  it('saves an analysis to history and reopens it with its market and KPIs', async () => {
+    const { container } = render(<App />);
+    fireEvent.change(screen.getByLabelText('Target Market'), {
+      target: { value: 'United Kingdom (London)' },
+    });
+    fireEvent.change(container.querySelector('input[type="file"]'), {
+      target: { files: [makeCsvFile('history.csv', 300, 600)] },
+    });
+    await screen.findByText('Ready to analyze');
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze Campaign Data' }));
+
+    await waitFor(() => {
+      expect(JSON.parse(localStorage.getItem('analysisHistory:demo-user'))).toHaveLength(1);
+    });
+    const history = JSON.parse(localStorage.getItem('analysisHistory:demo-user'));
+    expect(history[0]).toMatchObject({
+      market: 'United Kingdom (London)',
+      fileName: 'history.csv',
+      analysis: { kpis: { total_spend: 100 } },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    const historyRow = screen.getAllByText('history.csv')
+      .find((element) => element.closest('tr'))
+      .closest('tr');
+    fireEvent.click(within(historyRow).getByRole('button', { name: 'Reopen' }));
+
+    expect(screen.getByLabelText('Target Market').value).toBe('United Kingdom (London)');
+    expect(screen.getByText('Performance insights')).toBeTruthy();
+    expect(screen.getByText('Completed')).toBeTruthy();
   });
 });
