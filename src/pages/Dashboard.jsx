@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, CalendarDays, Download, Plus, Send, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, Download, Plus, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
@@ -22,6 +22,7 @@ import {
 import {
   analyzeFile,
   askQuestion,
+  deleteAnalysis,
   getAnalysisHistory,
   getRecommendationStatuses,
   getRecommendations,
@@ -384,6 +385,15 @@ export default function Dashboard({
   const askAiRef = useRef(null);
   const [analysisHistory, setAnalysisHistory] = useState(() => getStoredHistory());
   const [compareIds, setCompareIds] = useState([]);
+  const [analysisToDelete, setAnalysisToDelete] = useState(null);
+  const [deletingAnalysisIds, setDeletingAnalysisIds] = useState({});
+  const [deleteToast, setDeleteToast] = useState(null);
+
+  useEffect(() => {
+    if (!deleteToast) return undefined;
+    const timeoutId = window.setTimeout(() => setDeleteToast(null), 3500);
+    return () => window.clearTimeout(timeoutId);
+  }, [deleteToast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1255,6 +1265,81 @@ export default function Dashboard({
     navigate('/results');
   };
 
+  const handleDeleteAnalysis = async () => {
+    const entry = analysisToDelete;
+    const analysisId = String(entry?.id || '');
+    if (!entry || !analysisId) return;
+
+    setAnalysisToDelete(null);
+    setDeleteToast(null);
+    setDeletingAnalysisIds((previous) => ({ ...previous, [analysisId]: true }));
+
+    try {
+      await deleteAnalysis(analysisId, USER_ID);
+
+      const deletedScope = isValidAnalysis(entry.analysis)
+        ? getAnalysisScope(entry.analysis)
+        : null;
+      const matchesDeletedAnalysis = (candidate) =>
+        String(candidate?.id || '') === analysisId ||
+        Boolean(
+          deletedScope &&
+          isValidAnalysis(candidate?.analysis) &&
+          getAnalysisScope(candidate.analysis) === deletedScope,
+        );
+      const deletedIds = new Set([
+        analysisId,
+        ...analysisHistory.filter(matchesDeletedAnalysis).map((candidate) => String(candidate.id)),
+      ]);
+      const remainingHistory = analysisHistory.filter(
+        (candidate) => !matchesDeletedAnalysis(candidate),
+      );
+      const remainingStoredHistory = getStoredHistory().filter(
+        (candidate) => !matchesDeletedAnalysis(candidate),
+      );
+
+      setAnalysisHistory(remainingHistory);
+      setCompareIds((previous) => previous.filter((id) => !deletedIds.has(String(id))));
+      localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(remainingStoredHistory));
+
+      const activeScope = isValidAnalysis(analysisRaw) ? getAnalysisScope(analysisRaw) : null;
+      const deletingActiveAnalysis =
+        String(analysisRaw?.id || '') === analysisId ||
+        Boolean(deletedScope && activeScope === deletedScope);
+
+      if (deletingActiveAnalysis) {
+        setAnalysisRaw(null);
+        setInsights(null);
+        setRecommendations([]);
+        setSelectedFile(null);
+        setFileContent('');
+        setSelectedDateRange(null);
+        setDraftDateRange({ start: '', end: '' });
+        setDatePickerOpen(false);
+        setChatMessages([]);
+        setChatInput('');
+        setChatError('');
+        clearStoredUpload();
+        localStorage.removeItem(LAST_ANALYSIS_KEY);
+        localStorage.removeItem('lastAnalysis');
+        localStorage.removeItem('lastInsights');
+        onClearRecommendationStatuses();
+        if (location.pathname !== '/history') navigate('/history');
+      }
+
+      setDeleteToast({ type: 'success', message: 'Analysis deleted' });
+    } catch (error) {
+      console.error('Could not delete saved analysis:', error);
+      setDeleteToast({ type: 'error', message: 'Could not delete, try again' });
+    } finally {
+      setDeletingAnalysisIds((previous) => {
+        const next = { ...previous };
+        delete next[analysisId];
+        return next;
+      });
+    }
+  };
+
   const toggleCompare = (id) => {
     setCompareIds((prev) => {
       if (prev.includes(id)) return prev.filter((x) => x !== id);
@@ -1434,6 +1519,7 @@ export default function Dashboard({
                 <tbody>
                   {analysisHistory.map((item) => {
                     const selectedForCompare = compareIds.includes(item.id);
+                    const isDeleting = Boolean(deletingAnalysisIds[String(item.id)]);
                     return (
                       <tr key={item.id} className="border-b border-[#EFEEEA] align-middle">
                         <td className="px-2 py-3 text-[#2B2B2B]">{item.market || 'Unknown'}</td>
@@ -1444,6 +1530,16 @@ export default function Dashboard({
                           <div className="flex flex-wrap gap-2">
                             <button type="button" onClick={() => handleReopenAnalysis(item)} className="rounded-lg border border-[#CFE0D6] bg-[#F3F8F5] px-2.5 py-1.5 text-xs font-semibold text-[#1E3A2F] hover:bg-[#EAF2EC]">Reopen</button>
                             <button type="button" onClick={() => toggleCompare(item.id)} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'}`}>{selectedForCompare ? 'Selected' : 'Compare'}</button>
+                            <button
+                              type="button"
+                              aria-label={isDeleting ? `Deleting analysis ${item.fileName || 'Uploaded data'}` : `Delete analysis ${item.fileName || 'Uploaded data'}`}
+                              title={isDeleting ? 'Deleting...' : 'Delete analysis'}
+                              disabled={isDeleting}
+                              onClick={() => setAnalysisToDelete(item)}
+                              className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-[#E8C9C5] bg-[#FFF2F1] px-2.5 py-1.5 text-xs font-semibold text-[#A34A43] hover:bg-[#F9E6E3] disabled:cursor-not-allowed disabled:opacity-70"
+                            >
+                              {isDeleting ? 'Deleting...' : <Trash2 size={14} />}
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -1913,6 +2009,7 @@ export default function Dashboard({
               <div className="space-y-3.5">
                 {sortedHistory.map((item) => {
                   const selectedForCompare = compareIds.includes(item.id);
+                  const isDeleting = Boolean(deletingAnalysisIds[String(item.id)]);
                   const market = getMarketKey(item.market || item.analysis?.market);
                   const statusCounts = getDecisionCounts(item);
                   const accent = market === 'China'
@@ -1962,6 +2059,16 @@ export default function Dashboard({
                           <button type="button" onClick={() => handleReopenAnalysis(item)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1E3A2F] bg-[#1E3A2F] px-2.5 text-[10px] font-semibold text-white hover:bg-[#294B3D]">
                             Reopen Analysis
                             <ArrowRight size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={isDeleting ? `Deleting analysis ${item.fileName || 'Uploaded data'}` : `Delete analysis ${item.fileName || 'Uploaded data'}`}
+                            title={isDeleting ? 'Deleting...' : 'Delete analysis'}
+                            disabled={isDeleting}
+                            onClick={() => setAnalysisToDelete(item)}
+                            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[#E8C9C5] bg-[#FFF2F1] px-2.5 text-[10px] font-semibold text-[#A34A43] hover:bg-[#F9E6E3] disabled:cursor-not-allowed disabled:opacity-70"
+                          >
+                            {isDeleting ? 'Deleting...' : <Trash2 size={13} />}
                           </button>
                         </div>
                       </div>
@@ -2021,6 +2128,55 @@ export default function Dashboard({
           </div>
         </div>
       )}
+
+      {deleteToast && (
+        <div
+          role={deleteToast.type === 'error' ? 'alert' : 'status'}
+          aria-live={deleteToast.type === 'error' ? 'assertive' : 'polite'}
+          className={`fixed bottom-5 right-5 z-[80] rounded-lg border px-4 py-3 text-sm shadow-lg ${
+            deleteToast.type === 'error'
+              ? 'border-[#E6C6C2] bg-[#FFF8F7] text-[#9F3933]'
+              : 'border-[#CFE0D6] bg-[#F3F8F5] text-[#24543D]'
+          }`}
+        >
+          {deleteToast.message}
+        </div>
+      )}
+
+      {analysisToDelete && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#171C19]/45 px-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-analysis-title"
+            className="w-full max-w-md rounded-xl border border-[#E8E5DF] bg-white p-5 shadow-xl"
+          >
+            <h2 id="delete-analysis-title" className="text-[17px] font-semibold text-[#252A25]">
+              Delete analysis?
+            </h2>
+            <p className="mt-2 text-[13px] leading-5 text-[#62685F]">
+              Delete this analysis? This will also delete its decisions. This cannot be undone.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAnalysisToDelete(null)}
+                className="h-9 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[12px] font-medium text-[#3A3A3A] hover:bg-[#FAF9F6]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteAnalysis()}
+                className="h-9 rounded-lg bg-[#A34A43] px-3 text-[12px] font-semibold text-white hover:bg-[#8F3E35]"
+              >
+                Delete
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
     </main>
   );
 }

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
 import {
   askQuestion,
+  deleteAnalysis,
+  getAnalysisHistory,
   getRecommendationStatuses,
   getRecommendations,
   saveRecommendationStatus,
@@ -13,6 +15,7 @@ vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
   askQuestion: vi.fn(),
   getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
+  deleteAnalysis: vi.fn(async () => ({ success: true })),
   getRecommendationStatuses: vi.fn(async () => ({ statuses: {} })),
   getRecommendations: vi.fn(async () => ({
     recommendations: [
@@ -79,6 +82,10 @@ describe('App recommendation decision persistence', () => {
       }),
     );
     window.history.replaceState({}, '', '/recommendations');
+    getAnalysisHistory.mockReset();
+    getAnalysisHistory.mockResolvedValue({ analyses: [] });
+    deleteAnalysis.mockReset();
+    deleteAnalysis.mockResolvedValue({ success: true });
     getRecommendations.mockClear();
     askQuestion.mockClear();
     getRecommendationStatuses.mockReset();
@@ -315,5 +322,120 @@ describe('App recommendation decision persistence', () => {
       analysis: { client_analysis_id: 'analysis-session' },
     });
     expect(screen.getByRole('button', { name: 'Saved to Analysis History' })).toBeTruthy();
+  });
+
+  it('deletes a saved analysis and its local cache, then keeps it deleted after reload', async () => {
+    let persistedRows = [
+      {
+        id: '10000000-0000-4000-8000-000000000001',
+        market: 'China',
+        file_name: 'first.csv',
+        created_at: '2026-12-16T10:00:00Z',
+        raw_response: {
+          client_analysis_id: 'client-analysis-one',
+          market: 'China',
+          kpis: { total_spend: 100, total_revenue: 200, roi: 100 },
+          channel_breakdown: [{ channel: 'Search', spend: 100, revenue: 200 }],
+        },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000002',
+        market: 'Chile',
+        file_name: 'second.csv',
+        created_at: '2026-12-15T10:00:00Z',
+        raw_response: {
+          client_analysis_id: 'client-analysis-two',
+          market: 'Chile',
+          kpis: { total_spend: 50, total_revenue: 125, roi: 150 },
+          channel_breakdown: [{ channel: 'Email', spend: 50, revenue: 125 }],
+        },
+      },
+    ];
+    const savedLocalEntries = persistedRows.map((row) => ({
+      id: row.id,
+      market: row.market,
+      fileName: row.file_name,
+      createdAt: row.created_at,
+      analysis: row.raw_response,
+    }));
+    localStorage.setItem('analysisHistory:demo-user', JSON.stringify(savedLocalEntries));
+    localStorage.setItem('lastAnalysis:demo-user', JSON.stringify(persistedRows[0].raw_response));
+    getAnalysisHistory.mockImplementation(async () => ({ analyses: persistedRows }));
+    let finishDelete;
+    deleteAnalysis.mockImplementation(
+      () => new Promise((resolve) => {
+        finishDelete = (response) => {
+          persistedRows = persistedRows.filter((row) => row.id !== '10000000-0000-4000-8000-000000000001');
+          resolve(response);
+        };
+      }),
+    );
+    window.history.replaceState({}, '', '/history');
+
+    const firstRender = render(<App />);
+    expect(await screen.findByText('Saved analysis sessions (2)', { exact: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete analysis first.csv' }));
+    expect(
+      await screen.findByText(
+        'Delete this analysis? This will also delete its decisions. This cannot be undone.',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }));
+
+    expect(await screen.findByText('Deleting...')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Delete analysis second.csv' }).disabled).toBe(false);
+    await act(async () => finishDelete({ success: true }));
+
+    expect(await screen.findByText('Analysis deleted')).toBeTruthy();
+    expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    expect(screen.queryByText('first.csv')).toBeNull();
+    expect(screen.getAllByText('second.csv').length).toBeGreaterThan(0);
+    expect(localStorage.getItem('lastAnalysis:demo-user')).toBeNull();
+    expect(
+      JSON.parse(localStorage.getItem('analysisHistory:demo-user')).some(
+        (entry) => entry.id === '10000000-0000-4000-8000-000000000001' ||
+          entry.analysis?.client_analysis_id === 'client-analysis-one',
+      ),
+    ).toBe(false);
+    expect(deleteAnalysis).toHaveBeenCalledWith(
+      '10000000-0000-4000-8000-000000000001',
+      'demo-user',
+    );
+
+    firstRender.unmount();
+    render(<App />);
+
+    expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    expect(screen.queryByText('first.csv')).toBeNull();
+    expect(screen.getAllByText('second.csv').length).toBeGreaterThan(0);
+  });
+
+  it('keeps a saved analysis visible and shows an error when deletion fails', async () => {
+    const savedAnalysis = {
+      id: '10000000-0000-4000-8000-000000000003',
+      market: 'China',
+      file_name: 'retry.csv',
+      created_at: '2026-12-16T10:00:00Z',
+      raw_response: {
+        client_analysis_id: 'client-analysis-retry',
+        market: 'China',
+        kpis: { total_spend: 100, total_revenue: 200 },
+        channel_breakdown: [{ channel: 'Search', spend: 100, revenue: 200 }],
+      },
+    };
+    getAnalysisHistory.mockResolvedValue({ analyses: [savedAnalysis] });
+    deleteAnalysis.mockRejectedValueOnce(new Error('Supabase unavailable'));
+    window.history.replaceState({}, '', '/history');
+    render(<App />);
+
+    expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete analysis retry.csv' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Could not delete, try again',
+    );
+    expect(screen.getAllByText('retry.csv').length).toBeGreaterThan(0);
+    expect(screen.getByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
   });
 });

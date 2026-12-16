@@ -124,6 +124,19 @@ export async function getAnalysisHistory(userId = 'demo-user') {
   }
 }
 
+export async function deleteAnalysis(analysisId, userId = 'demo-user') {
+  try {
+    const response = await client.delete(
+      `/api/analyses/${encodeURIComponent(analysisId)}`,
+      { params: { user_id: userId } },
+    );
+    return response.data;
+  } catch (error) {
+    console.error('Delete analysis error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Could not delete analysis.'));
+  }
+}
+
 export async function getRecommendations(insights, data = null) {
   try {
     if (insights == null && data == null) {
