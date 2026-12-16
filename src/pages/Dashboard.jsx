@@ -23,6 +23,7 @@ import {
   analyzeFile,
   askQuestion,
   deleteAnalysis,
+  generateMarketIcpProfile,
   getAnalysisHistory,
   getRecommendationStatuses,
   getRecommendations,
@@ -321,6 +322,43 @@ function normalizeRecommendations(payload) {
   return list;
 }
 
+function validateMarketIcpResponse(payload) {
+  if (
+    payload?.status === 'insufficient_data' &&
+    typeof payload.message === 'string' &&
+    payload.message.trim()
+  ) {
+    return payload;
+  }
+  const who = payload?.who;
+  if (
+    payload?.status !== 'generated' ||
+    !who ||
+    typeof who !== 'object' ||
+    !['age_band', 'motivation', 'occasion', 'evidence'].every(
+      (field) => typeof who[field] === 'string' && who[field].trim(),
+    ) ||
+    typeof payload.behaviour !== 'string' ||
+    !payload.behaviour.trim() ||
+    !Array.isArray(payload.best_channels) ||
+    payload.best_channels.length === 0 ||
+    !payload.best_channels.every(
+      (channel) =>
+        channel &&
+        typeof channel.channel === 'string' &&
+        channel.channel.trim() &&
+        typeof channel.why === 'string' &&
+        channel.why.trim(),
+    ) ||
+    !Array.isArray(payload.what_not_to_do) ||
+    payload.what_not_to_do.length !== 3 ||
+    !payload.what_not_to_do.every((action) => typeof action === 'string' && action.trim())
+  ) {
+    throw new Error('The backend returned an incomplete ICP profile.');
+  }
+  return payload;
+}
+
 function formatDateRangeLabel(range) {
   if (!range?.start || !range?.end) return '';
   return getDateRange([range.start, range.end])?.label ?? '';
@@ -423,11 +461,19 @@ export default function Dashboard({
               createdAt: row?.created_at || analysis?.created_at || new Date().toISOString(),
               roi: insightsObj?.kpis?.roi ?? row?.kpis?.roi ?? null,
               analysis,
+              persisted: true,
             };
           });
           setAnalysisHistory((prev) => {
             const byId = new Map();
-            [...mapped, ...prev].forEach((item) => { if (item?.id) byId.set(item.id, item); });
+            [...mapped, ...prev].forEach((item) => {
+              if (!item?.id) return;
+              const previous = byId.get(item.id);
+              byId.set(item.id, {
+                ...item,
+                persisted: Boolean(item.persisted || previous?.persisted),
+              });
+            });
             const merged = Array.from(byId.values()).slice(0, 20);
             localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(merged));
             return merged;
@@ -485,9 +531,12 @@ export default function Dashboard({
   const [fileInvalid, setFileInvalid] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
+  const [loadingMarketIcp, setLoadingMarketIcp] = useState(false);
   const [loadedRecommendationScopes, setLoadedRecommendationScopes] = useState({});
   const [recommendationStatusErrors, setRecommendationStatusErrors] = useState({});
   const [recommendations, setRecommendations] = useState([]);
+  const [marketIcpData, setMarketIcpData] = useState(null);
+  const [marketIcpError, setMarketIcpError] = useState('');
   const [restoring, setRestoring] = useState(false);
 
   const handleAskAi = async (questionOverride, analysisOverride) => {
@@ -572,6 +621,7 @@ export default function Dashboard({
   const activeStep = routeStep;
   const isRecommendationsStep = activeStep === 3;
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
+  const recommendationsMarket = selectedMarket || analysisRaw?.market;
 
   const completedSteps = useMemo(() => {
     const done = [];
@@ -655,7 +705,7 @@ export default function Dashboard({
     };
   }, [activeStep, analysisRaw, insights, navigate]);
 
-  // Load recommendations when on /recommendations.
+  // Load recommendations and ICP from their existing backend endpoints.
   useEffect(() => {
     if (activeStep !== 3) return;
     const insightsForRecs =
@@ -663,38 +713,61 @@ export default function Dashboard({
       (isValidAnalysis(analysisRaw) && analysisRaw) ||
       (isValidAnalysis(getStoredAnalysis()) && getStoredAnalysis());
     if (!isValidAnalysis(insightsForRecs)) return;
+    const requestMarket = recommendationsMarket || insightsForRecs?.market;
+    if (!requestMarket) return;
 
     let cancelled = false;
-    const load = async () => {
+    const load = () => {
       setLoadingRecommendations(true);
-      try {
-        console.log('Sending to recommendations:', insightsForRecs);
-        const result = await getRecommendations(insightsForRecs);
-        if (!cancelled) {
-          setRecommendations(normalizeRecommendations(result));
+      setLoadingMarketIcp(true);
+      setRecommendations([]);
+      setMarketIcpData(null);
+      setMarketIcpError('');
+      console.log('Loading recommendations and market ICP:', { analysis: insightsForRecs, market: requestMarket });
+
+      const loadRecommendations = async () => {
+        try {
+          const result = await getRecommendations(insightsForRecs, null, requestMarket);
+          if (!cancelled) setRecommendations(normalizeRecommendations(result));
+        } catch (error) {
+          console.error('Recommendations load error:', error);
+          if (!cancelled) {
+            setRecommendations([]);
+            setUploadError(error.message || 'AI is unavailable, please try again.');
+          }
+        } finally {
+          if (!cancelled) setLoadingRecommendations(false);
         }
-      } catch (error) {
-        console.error('Recommendations load error:', error);
-        if (!cancelled) {
-          setRecommendations([]);
-          setUploadError('AI is unavailable, please try again.');
+      };
+
+      const loadMarketIcp = async () => {
+        try {
+          const result = await generateMarketIcpProfile({ analysis: insightsForRecs, market: requestMarket });
+          if (!cancelled) setMarketIcpData(validateMarketIcpResponse(result));
+        } catch (error) {
+          console.error('Market ICP load error:', error);
+          if (!cancelled) setMarketIcpError(error.message || 'Could not load the market ICP. Please try again.');
+        } finally {
+          if (!cancelled) setLoadingMarketIcp(false);
         }
-      } finally {
-        if (!cancelled) setLoadingRecommendations(false);
-      }
+      };
+
+      loadRecommendations();
+      loadMarketIcp();
     };
 
     load();
     return () => {
       cancelled = true;
     };
-  }, [activeStep, analysisRaw, location.state]);
+  }, [activeStep, analysisRaw, location.state, recommendationsMarket]);
 
   const handleFileSelect = async (file) => {
     setUploadError('');
     setFileInvalid(false);
     setSelectedFile(file);
     setRecommendations([]);
+    setMarketIcpData(null);
 
     try {
       const content = await file.text();
@@ -769,6 +842,7 @@ export default function Dashboard({
       setDateRangeError('');
       setExportError('');
       setRecommendations([]);
+      setMarketIcpData(null);
       storeAnalysis(analysisResult); // local cache
       const historyEntry = makeHistoryEntry(analysisResult, normalizedInsights, selectedMarket);
       setAnalysisHistory(saveHistoryEntry(historyEntry));
@@ -845,6 +919,7 @@ export default function Dashboard({
       setDateRangeError('');
       setExportError('');
       setRecommendations([]);
+      setMarketIcpData(null);
       storeAnalysis(sampleResult); // local cache
       const historyEntry = makeHistoryEntry(sampleResult, normalizedInsights, selectedMarket);
       setAnalysisHistory(saveHistoryEntry(historyEntry));
@@ -898,6 +973,7 @@ export default function Dashboard({
     setDateRangeError('');
     setExportError('');
     setRecommendations([]);
+    setMarketIcpData(null);
     setLoading(false);
     setLoadingRecommendations(false);
     clearStoredUpload();
@@ -917,8 +993,34 @@ export default function Dashboard({
   const displayInsights = insights || normalizeInsights({});
   const displayRecommendations = recommendations;
   const analysisScope = getAnalysisScope(analysisRaw);
+  const selectedMarketKey = getMarketKey(selectedMarket || analysisRaw?.market);
+  const currentAnalysisMatchesMarket =
+    isValidAnalysis(analysisRaw) &&
+    (!analysisRaw?.market || getMarketKey(analysisRaw.market) === selectedMarketKey);
+  const savedMarketAnalysis = analysisHistory.find(
+    (entry) =>
+      getMarketKey(entry.market || entry.analysis?.market) === selectedMarketKey &&
+      isValidAnalysis(entry.analysis),
+  );
+  const simulatorInsights = !hasAnalysis
+    ? null
+    : currentAnalysisMatchesMarket
+      ? displayInsights
+      : savedMarketAnalysis
+        ? normalizeInsights(savedMarketAnalysis.analysis)
+        : null;
+  const simulatorData = simulatorInsights
+    ? {
+        spend: simulatorInsights.kpis?.totalSpend,
+        revenue: simulatorInsights.kpis?.totalRevenue,
+        roi: simulatorInsights.kpis?.roi,
+        scope: currentAnalysisMatchesMarket ? analysisScope : savedMarketAnalysis?.id,
+      }
+    : null;
   const loadingRecommendationStatuses =
-    activeStep === 3 && hasAnalysis && !loadedRecommendationScopes[analysisScope];
+    activeStep === 3 &&
+    hasAnalysis &&
+    !loadedRecommendationScopes[analysisScope];
   useEffect(() => {
     if (
       activeStep !== 3 ||
@@ -1263,6 +1365,7 @@ export default function Dashboard({
     setDateRangeError('');
     setExportError('');
     setRecommendations([]);
+    setMarketIcpData(null);
     setChatMessages([]);
     setChatError('');
     storeAnalysis(analysis);
@@ -1280,7 +1383,7 @@ export default function Dashboard({
     setDeletingAnalysisIds((previous) => ({ ...previous, [analysisId]: true }));
 
     try {
-      await deleteAnalysis(analysisId, USER_ID);
+      if (entry.persisted) await deleteAnalysis(analysisId, USER_ID);
 
       const deletedScope = isValidAnalysis(entry.analysis)
         ? getAnalysisScope(entry.analysis)
@@ -1316,6 +1419,7 @@ export default function Dashboard({
         setAnalysisRaw(null);
         setInsights(null);
         setRecommendations([]);
+        setMarketIcpData(null);
         setSelectedFile(null);
         setFileContent('');
         setSelectedDateRange(null);
@@ -1332,7 +1436,10 @@ export default function Dashboard({
         if (location.pathname !== '/history') navigate('/history');
       }
 
-      setDeleteToast({ type: 'success', message: 'Analysis deleted' });
+      setDeleteToast({
+        type: 'success',
+        message: entry.persisted ? 'Analysis deleted' : 'Local analysis removed',
+      });
     } catch (error) {
       console.error('Could not delete saved analysis:', error);
       setDeleteToast({ type: 'error', message: 'Could not delete, try again' });
@@ -1854,7 +1961,11 @@ export default function Dashboard({
                 onRecommendationStatusChange(analysisScope, recommendationId, status);
               }}
               recommendations={displayRecommendations}
-              channelData={displayInsights.channelData}
+              marketIcpData={marketIcpData}
+              marketIcpLoading={loadingMarketIcp}
+              marketIcpError={marketIcpError}
+              channelData={simulatorInsights?.channelData || []}
+              simulatorData={simulatorData}
               market={selectedMarket || analysisRaw?.market || ''}
               kpis={filteredKpis || displayInsights?.kpis || {}}
               fileName={analysisRaw?.file_name || analysisRaw?.filename || selectedFile?.name || 'Uploaded data'}

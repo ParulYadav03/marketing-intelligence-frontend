@@ -137,13 +137,13 @@ export async function deleteAnalysis(analysisId, userId = 'demo-user') {
   }
 }
 
-export async function getRecommendations(insights, data = null) {
+export async function getRecommendations(insights, data = null, market = null) {
   try {
     if (insights == null && data == null) {
       throw new Error('No insights to generate recommendations');
     }
 
-    const body = insights != null ? { insights } : { data };
+    const body = insights != null ? { insights, ...(market ? { market } : {}) } : { data };
     console.log('Recommendations request payload:', body);
 
     const response = await client.post('/api/recommendations', JSON.stringify(body), {
@@ -157,6 +157,20 @@ export async function getRecommendations(insights, data = null) {
       throw error;
     }
     throw new Error(getErrorMessage(error, 'Failed to fetch recommendations.'));
+  }
+}
+
+export async function generateMarketIcpProfile({ market, analysis }) {
+  try {
+    const response = await client.post(
+      '/api/recommendations/icp',
+      JSON.stringify({ market, analysis }),
+      { headers: { 'Content-Type': 'application/json' } },
+    );
+    return response.data;
+  } catch (error) {
+    console.error('Market ICP error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to generate the market ICP.'));
   }
 }
 

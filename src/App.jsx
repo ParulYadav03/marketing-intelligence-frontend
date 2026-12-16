@@ -7,6 +7,7 @@ import TopBar from './components/TopBar';
 const SIDEBAR_KEY = 'amia_sidebar_collapsed';
 
 function getInitialCollapsed() {
+  if (window.innerWidth < 768) return true;
   try { return localStorage.getItem(SIDEBAR_KEY) === '1'; } catch { return false; }
 }
 
@@ -33,6 +34,14 @@ function AppLayout() {
   useEffect(() => {
     try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch {}
   }, [collapsed]);
+
+  useEffect(() => {
+    const collapseOnSmallViewport = () => {
+      if (window.innerWidth < 768) setCollapsed(true);
+    };
+    window.addEventListener('resize', collapseOnSmallViewport);
+    return () => window.removeEventListener('resize', collapseOnSmallViewport);
+  }, []);
 
   const updateRecommendationStatus = (analysisScope, recommendationId, status) => {
     setRecommendationStatusesByScope((previous) => ({

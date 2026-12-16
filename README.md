@@ -8,6 +8,7 @@ The application accepts a synthetic marketing CSV, calculates campaign performan
 2. **Analyze Campaign Data:** calculate KPIs, channel performance, campaign performance, and daily trends. This metrics step is deterministic; it does not call an LLM.
 3. **Recommendations:** the backend sends the calculated metrics to Gemini and validates the generated recommendation response. There is no static recommendation fallback.
 4. **Review and export:** approve, reject, or mark recommendations for later. Export includes all recommendations and their current statuses.
+5. **Market strategy and budget:** the Strategic Recommendations screen calls the existing `POST /api/recommendations/icp` endpoint with the selected market and loaded analysis, and displays the returned ICP only in a collapsible right panel. Recommendation cards do not repeat ICP content. The panel shows explicit insufficient-data or API-error states. Its what-if simulator uses loaded analysis data only, applies a 0.8 diminishing-return factor to projected revenue, and makes no simulator API calls or budget changes. If no analysis exists for the selected market, it asks for a dataset instead of showing invented figures.
 
 Recommendation decisions are stored by the backend in Supabase, scoped to the analysis and recommendation. They are loaded when the Recommendations screen opens and survive navigation and page reloads. Apply the `recommendation_decisions` table from the backend repository's `supabase/schema.sql` before using persisted decisions.
 

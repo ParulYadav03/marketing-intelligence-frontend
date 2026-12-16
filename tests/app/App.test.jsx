@@ -5,6 +5,7 @@ import App from '../../src/App';
 import {
   askQuestion,
   deleteAnalysis,
+  generateMarketIcpProfile,
   getAnalysisHistory,
   getRecommendationStatuses,
   getRecommendations,
@@ -17,7 +18,10 @@ vi.mock('../../src/services/api', () => ({
   getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
   deleteAnalysis: vi.fn(async () => ({ success: true })),
   getRecommendationStatuses: vi.fn(async () => ({ statuses: {} })),
-  getRecommendations: vi.fn(async () => ({
+  getRecommendations: vi.fn(async (_analysis, _data, market = 'China') => ({
+    market_icp_focus: market === 'China'
+      ? 'Tier-1 City Ultra-HNW Fragrance Collectors'
+      : 'London Private Fragrance Collectors',
     recommendations: [
       {
         id: 'rec-1',
@@ -29,6 +33,11 @@ vi.mock('../../src/services/api', () => ({
         revenue: 200,
         roi: 100,
         action: 'Increase Search budget.',
+        target_audience_icp: {
+          primary_segment: market === 'China' ? 'China collector cohort' : 'London collector cohort',
+          key_motivations: 'Rare, expertly crafted fragrances',
+          channel_friction: 'Requires trusted specialist context',
+        },
       },
       {
         id: 'rec-2',
@@ -40,6 +49,11 @@ vi.mock('../../src/services/api', () => ({
         revenue: 40,
         roi: -50,
         action: 'Reduce Social budget.',
+        target_audience: {
+          primarySegment: 'Gift buyers researching premium scents',
+          keyMotivations: 'Exclusive gifting experiences',
+          channelFriction: 'Cold social traffic converts poorly',
+        },
       },
       {
         id: 'rec-3',
@@ -51,9 +65,26 @@ vi.mock('../../src/services/api', () => ({
         revenue: 100,
         roi: 100,
         action: 'Maintain Video investment.',
+        primary_segment: 'Niche scent enthusiasts',
+        key_motivations: 'Discovery and craft storytelling',
+        channel_friction: 'Needs high-quality creative',
       },
     ],
     summary: { high_count: 1, estimated_impact: 'Positive' },
+  })),
+  generateMarketIcpProfile: vi.fn(async ({ market }) => ({
+    success: true,
+    status: 'generated',
+    market,
+    who: {
+      age_band: 'Not available in supplied dataset; customer age was not measured.',
+      motivation: market === 'China' ? 'China ICP motivation' : 'London ICP motivation',
+      occasion: 'Strategic hypothesis based on the market context.',
+      evidence: 'Based on: Google',
+    },
+    behaviour: `${market} evidence-led buying behaviour.`,
+    best_channels: [{ channel: 'Google', why: 'Strongest supported channel in the analysis.' }],
+    what_not_to_do: ['Avoid discounts.', 'Avoid mass ads.', 'Avoid broad untargeted outreach.'],
   })),
   saveRecommendationStatus: vi.fn(async () => ({ success: true, saved: true })),
   getSampleInsights: vi.fn(),
@@ -375,6 +406,10 @@ describe('App recommendation decision persistence', () => {
     const firstRender = render(<App />);
     expect(await screen.findByText('Saved analysis sessions (2)', { exact: true })).toBeTruthy();
     expect(screen.getByText('2 Saved')).toBeTruthy();
+    await act(async () => {
+      const historyRequest = getAnalysisHistory.mock.results.slice(-1)[0]?.value;
+      if (historyRequest) await historyRequest;
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Delete analysis first.csv' }));
     expect(
       await screen.findByText(
@@ -439,5 +474,106 @@ describe('App recommendation decision persistence', () => {
     );
     expect(screen.getAllByText('retry.csv').length).toBeGreaterThan(0);
     expect(screen.getByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+  });
+
+  it('removes legacy browser-only analyses without calling the backend delete endpoint', async () => {
+    localStorage.setItem(
+      'analysisHistory:demo-user',
+      JSON.stringify([{
+        id: '3',
+        market: 'China',
+        fileName: 'legacy.csv',
+        createdAt: '2026-12-16T10:00:00Z',
+        analysis: {
+          kpis: { total_spend: 100, total_revenue: 200 },
+          channel_breakdown: [{ channel: 'Search', spend: 100, revenue: 200 }],
+        },
+      }]),
+    );
+    getAnalysisHistory.mockResolvedValue({ analyses: [] });
+    window.history.replaceState({}, '', '/history');
+    render(<App />);
+
+    expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete analysis legacy.csv' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }));
+
+    expect(await screen.findByText('Local analysis removed')).toBeTruthy();
+    expect(screen.queryByText('legacy.csv')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('analysisHistory:demo-user'))).toEqual([]);
+    expect(deleteAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('does not expose a separate ICP route or sidebar item', async () => {
+    localStorage.removeItem('lastAnalysis:demo-user');
+    window.history.replaceState({}, '', '/icp');
+    render(<App />);
+
+    expect(await screen.findByText('Configure Market & Campaign Dataset')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'ICP / Ideal Customer' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /Ideal Customer Profile/ })).toBeNull();
+  });
+
+  it('keeps the recommendations destination accessible from the collapsed mobile sidebar', async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    window.history.replaceState({}, '', '/results');
+
+    try {
+      render(<App />);
+      expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'ICP / Ideal Customer' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '3. Strategic Recommendations' }));
+
+      expect(await screen.findByRole('heading', { name: 'Strategic Recommendations - China' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: '3. Strategic Recommendations' }).getAttribute('aria-current')).toBe('page');
+    } finally {
+      cleanup();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('loads ICP from its backend endpoint, keeps it in the side panel, and refreshes it by market', async () => {
+    window.history.replaceState({}, '', '/recommendations');
+    render(<App />);
+
+    expect(await screen.findByText('China ICP')).toBeTruthy();
+    const strategyPanel = screen.getByRole('complementary', { name: 'Market strategy and budget for China' });
+    expect(within(strategyPanel).getByText('Based on: Google')).toBeTruthy();
+    expect(within(strategyPanel).getByText('China evidence-led buying behaviour')).toBeTruthy();
+    const firstRecommendation = screen.getAllByRole('article').find((card) =>
+      card.textContent.includes('Scale Search'),
+    );
+    expect(within(firstRecommendation).queryByRole('region', { name: 'Target Audience (ICP)' })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Target Market'), {
+      target: { value: 'United Kingdom (London)' },
+    });
+
+    expect(await screen.findByText('London ICP')).toBeTruthy();
+    expect(screen.queryByText('China ICP')).toBeNull();
+    expect(getRecommendations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ client_analysis_id: 'analysis-session' }),
+      null,
+      'United Kingdom (London)',
+    );
+    expect(generateMarketIcpProfile).toHaveBeenLastCalledWith({
+      analysis: expect.objectContaining({ client_analysis_id: 'analysis-session' }),
+      market: 'United Kingdom (London)',
+    });
+
+    fireEvent.click(within(screen.getAllByRole('article').find((card) =>
+      card.textContent.includes('Scale Search'),
+    )).getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
+    expect(saveRecommendationStatus).toHaveBeenCalledWith({
+      analysisId: 'analysis-session',
+      recommendationId: 'rec-1',
+      status: 'approved',
+      userId: 'demo-user',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save to Analysis History' }));
+    expect(JSON.parse(localStorage.getItem('analysisHistory:demo-user'))).toHaveLength(1);
   });
 });

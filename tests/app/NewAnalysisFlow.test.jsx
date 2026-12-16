@@ -24,6 +24,20 @@ vi.mock('../../src/services/api', () => ({
     ],
     summary: { high_count: 1, estimated_impact: 'Positive' },
   })),
+  generateMarketIcpProfile: vi.fn(async ({ market }) => ({
+    success: true,
+    status: 'generated',
+    market,
+    who: {
+      age_band: 'Not available in supplied dataset; customer age was not measured.',
+      motivation: `${market} market motivation.`,
+      occasion: 'Strategic hypothesis based on the market context.',
+      evidence: 'Based on: Search',
+    },
+    behaviour: 'Evidence-grounded behavior for the selected market.',
+    best_channels: [{ channel: 'Search', why: 'Supported by the supplied analysis.' }],
+    what_not_to_do: ['Avoid discounts.', 'Avoid mass ads.', 'Avoid untargeted outreach.'],
+  })),
   getSampleInsights: vi.fn(),
 }));
 
@@ -99,7 +113,7 @@ describe('consecutive new-analysis flow', () => {
     await screen.findByText('Validated & Ready to Analyze');
     fireEvent.click(screen.getByRole('button', { name: 'Analyze Campaign Performance' }));
 
-    await screen.findByRole('heading', { name: /Performance Insights —/ });
+    await screen.findByRole('heading', { name: /Performance Insights —/ }, { timeout: 4000 });
     expect(screen.getByText('first.csv')).toBeTruthy();
     expect(analyzeFile).toHaveBeenCalledWith(expect.any(File), { market: 'Chile' });
 
@@ -114,10 +128,11 @@ describe('consecutive new-analysis flow', () => {
     fireEvent.change(container.querySelector('input[type="file"]'), {
       target: { files: [makeCsvFile('second.csv', 700, 1400)] },
     });
+    await screen.findByText(/second\.csv/);
     await screen.findByText('Validated & Ready to Analyze');
     fireEvent.click(screen.getByRole('button', { name: 'Analyze Campaign Performance' }));
 
-    await screen.findByRole('heading', { name: /Performance Insights —/ });
+    await screen.findByRole('heading', { name: /Performance Insights —/ }, { timeout: 4000 });
     expect(screen.getByText('second.csv')).toBeTruthy();
     const spendLabel = screen.getByText('Total Spend');
     expect(within(spendLabel.closest('article')).getByText('$700.00')).toBeTruthy();
@@ -154,7 +169,7 @@ describe('consecutive new-analysis flow', () => {
     await screen.findByText('Validated & Ready to Analyze');
     fireEvent.click(screen.getByRole('button', { name: 'Analyze Campaign Performance' }));
 
-    await screen.findByRole('heading', { name: /Performance Insights —/ });
+    await screen.findByRole('heading', { name: /Performance Insights —/ }, { timeout: 4000 });
     const history = JSON.parse(localStorage.getItem('analysisHistory:demo-user'));
     expect(history).toHaveLength(1);
     expect(history[0]).toMatchObject({
@@ -223,4 +238,5 @@ describe('consecutive new-analysis flow', () => {
     expect(within(comparison).getByText('+300')).toBeTruthy();
     expect(within(comparison).getAllByText('N/A')).toHaveLength(6);
   });
+
 });

@@ -14,6 +14,11 @@ const recommendations = [
     revenue: 250,
     estimated_impact: '+$150 revenue',
     reason: 'Strong ROI',
+    target_audience_icp: {
+      primary_segment: 'London fragrance collectors',
+      key_motivations: 'Rare compositions and provenance',
+      channel_friction: 'Requires specialist-led discovery',
+    },
   },
   {
     id: 'rec-2',
@@ -24,6 +29,11 @@ const recommendations = [
     revenue: 40,
     estimated_impact: '-$40 waste',
     reason: 'Low efficiency',
+    target_audience: {
+      primarySegment: 'Luxury gifting patrons',
+      keyMotivations: 'Exclusive gifting experiences',
+      channelFriction: 'Cold traffic has low intent',
+    },
   },
   {
     id: 'rec-3',
@@ -34,10 +44,41 @@ const recommendations = [
     revenue: 100,
     estimated_impact: 'Stable',
     reason: 'Consistent',
+    primary_segment: 'Niche scent enthusiasts',
+    key_motivations: 'Craft and olfactory discovery',
+    channel_friction: 'Needs premium creative',
   },
 ];
 
-function RecommendationHarness() {
+function makeIcpProfile(market, motivation = 'Rare compositions and provenance') {
+  return {
+    success: true,
+    status: 'generated',
+    market,
+    who: {
+      age_band: 'Not available in supplied dataset; customer age was not measured.',
+      motivation,
+      occasion: 'Strategic hypothesis based on the market context.',
+      evidence: 'Based on: Google',
+    },
+    behaviour: 'Strategic hypothesis based on market context, not directly measured.',
+    best_channels: [
+      { channel: 'Google', why: 'Highest revenue in the supplied analysis.' },
+      { channel: 'Email', why: 'Strong conversion evidence.' },
+    ],
+    what_not_to_do: ['Avoid discounts.', 'Avoid mass ads.', 'Avoid untargeted outreach.'],
+  };
+}
+
+function RecommendationHarness({
+  market = 'United Kingdom (London)',
+  recommendationsData = recommendations,
+  marketIcpData = makeIcpProfile('United Kingdom (London)'),
+  simulatorData = { spend: 1000, revenue: 2000, roi: 100 },
+  marketIcpLoading = false,
+  marketIcpError = '',
+  channelData = [],
+} = {}) {
   const [statuses, setStatuses] = useState({});
   const [showRecommendations, setShowRecommendations] = useState(true);
 
@@ -51,9 +92,14 @@ function RecommendationHarness() {
 
   return (
     <RecommendationsSection
-      recommendations={recommendations}
+      recommendations={recommendationsData}
+      channelData={channelData}
       summary={{ high_count: 1, estimated_impact: 'Positive' }}
-      market="United Kingdom (London)"
+      market={market}
+      marketIcpData={marketIcpData}
+      marketIcpLoading={marketIcpLoading}
+      marketIcpError={marketIcpError}
+      simulatorData={simulatorData}
       kpis={{ revenue: 1000, spend: 400, roi: 2.5, conversions: 120, ctr: 1.8, cpa: 3.33 }}
       statuses={statuses}
       onStatusChange={(id, status) => setStatuses((previous) => ({ ...previous, [id]: status }))}
@@ -117,10 +163,153 @@ describe('RecommendationsSection', () => {
     vi.restoreAllMocks();
   });
 
+  it('renders a compact, evidence-grounded ICP profile in the strategy panel only', () => {
+    render(<RecommendationHarness />);
+
+    const strategyPanel = screen.getByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' });
+    expect(within(strategyPanel).getByText('Age not measured')).toBeTruthy();
+    expect(within(strategyPanel).getByText('Rare compositions')).toBeTruthy();
+    expect(within(strategyPanel).getByText('provenance')).toBeTruthy();
+    expect(within(strategyPanel).getAllByText('Not measured')).toHaveLength(1);
+    expect(within(strategyPanel).getByText('Based on: Google')).toBeTruthy();
+    expect(within(strategyPanel).getByText('Based on top channels: Google + Email')).toBeTruthy();
+    expect(within(strategyPanel).getAllByText('Metric unavailable')).toHaveLength(2);
+    expect(within(strategyPanel).getByText('Avoid discounts')).toBeTruthy();
+    expect(strategyPanel.querySelectorAll('p')).toHaveLength(0);
+    expect(screen.queryByRole('region', { name: 'Target Audience (ICP)' })).toBeNull();
+  });
+
+  it('shows backend insufficient-data and ICP request errors without a placeholder persona', () => {
+    const { rerender } = render(
+      <RecommendationHarness
+        marketIcpData={{
+          success: true,
+          status: 'insufficient_data',
+          message: 'Insufficient data to define ICP for this market',
+        }}
+      />,
+    );
+
+    expect(screen.getByText('Insufficient data to define ICP for this market')).toBeTruthy();
+    expect(screen.queryByText('Rare compositions and provenance')).toBeNull();
+
+    rerender(
+      <RecommendationHarness
+        marketIcpData={null}
+        marketIcpError="AI is unavailable, please try again."
+      />,
+    );
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Could not load the market ICP: AI is unavailable, please try again.',
+    );
+  });
+
+  it('renders best channels as one compact metric each', () => {
+    render(
+      <RecommendationHarness
+        channelData={[
+          { channel: 'Google', roi: 642.3, conversions: 341 },
+          { channel: 'Email', revenue: 10910, conversions: 25 },
+        ]}
+      />,
+    );
+
+    const strategyPanel = screen.getByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' });
+    expect(within(strategyPanel).getByText('ROI 642%')).toBeTruthy();
+    expect(within(strategyPanel).getByText('Revenue 10,910')).toBeTruthy();
+    expect(within(strategyPanel).queryByText('Highest revenue in the supplied analysis.')).toBeNull();
+  });
+
+  it('closes the strategy panel to expand recommendations and can reopen it', () => {
+    render(<RecommendationHarness />);
+
+    const layout = screen.getByTestId('recommendation-layout');
+    expect(layout.className).toContain('lg:grid-cols-[minmax(0,1fr)_352px]');
+    fireEvent.click(screen.getByRole('button', { name: 'Close strategy tool' }));
+
+    expect(screen.queryByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeNull();
+    expect(layout.className).toContain('grid-cols-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Strategy Tool (Show)' }));
+    expect(screen.getByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeTruthy();
+  });
+
+  it('defaults closed on mobile and reopens by default after a desktop remount', () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 768 });
+    const { unmount } = render(<RecommendationHarness />);
+
+    expect(screen.queryByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Strategy Tool (Show)' })).toBeTruthy();
+    unmount();
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    const desktop = render(<RecommendationHarness />);
+    expect(screen.getByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close strategy tool' }));
+    desktop.unmount();
+
+    const refreshed = render(<RecommendationHarness />);
+    expect(screen.getByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeTruthy();
+    refreshed.unmount();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  });
+
+  it('calculates projected spend, diminishing-return revenue, ROI, and guardrails', () => {
+    render(<RecommendationHarness />);
+    const adjustment = screen.getByRole('slider', { name: 'Budget adjustment' });
+
+    expect(adjustment.value).toBe('0');
+    expect(screen.getAllByText('$1,000.00')).toHaveLength(2);
+    fireEvent.change(adjustment, { target: { value: '20' } });
+    expect(screen.getByText('$1,200.00')).toBeTruthy();
+    expect(screen.getByText('$2,320.00')).toBeTruthy();
+    expect(screen.getByText('93.33%')).toBeTruthy();
+
+    fireEvent.change(adjustment, { target: { value: '31' } });
+    expect(screen.getByRole('alert').textContent).toContain(
+      'High spend may dilute premium positioning - increase slowly',
+    );
+    fireEvent.change(adjustment, { target: { value: '-10' } });
+    expect(screen.getByText('Lower spend may reduce visibility in this market')).toBeTruthy();
+  });
+
+  it('resets the simulator on market change and shows an empty-data state without invented numbers', () => {
+    const { rerender } = render(<RecommendationHarness />);
+    fireEvent.change(screen.getByRole('slider', { name: 'Budget adjustment' }), { target: { value: '25' } });
+
+    rerender(
+      <RecommendationHarness
+        market="China"
+        marketIcpData={makeIcpProfile('China', 'Private discovery and gifting')}
+        simulatorData={{ spend: 500, revenue: 800, roi: 60, scope: 'china-analysis' }}
+      />,
+    );
+
+    expect(screen.getByRole('slider', { name: 'Budget adjustment' }).value).toBe('0');
+    expect(screen.getByRole('complementary', { name: 'Market strategy and budget for China' })).toBeTruthy();
+    expect(screen.getAllByText('$500.00')).toHaveLength(2);
+    expect(screen.getByText('Private discovery')).toBeTruthy();
+    expect(screen.getByText('gifting')).toBeTruthy();
+
+    rerender(
+      <RecommendationHarness
+        market="China"
+        marketIcpData={null}
+        simulatorData={null}
+        recommendationsData={[]}
+        channelData={[]}
+      />,
+    );
+    const strategyPanel = screen.getByRole('complementary', { name: 'Market strategy and budget for China' });
+    expect(within(strategyPanel).getByText('Upload dataset to use simulator')).toBeTruthy();
+    expect(screen.queryByRole('slider', { name: 'Budget adjustment' })).toBeNull();
+    expect(within(strategyPanel).getByText('No ICP profile is loaded for this market.')).toBeTruthy();
+  });
+
   it('updates statuses, prevents repeat decisions, and exports all recommendations with status/KPIs/market', async () => {
     render(<RecommendationHarness />);
 
-    const cards = screen.getAllByRole('article');
+    const cards = screen.getAllByTestId('recommendation-card');
     const approvedCard = cards.find((card) => card.textContent.includes('Scale Search'));
     const rejectedCard = cards.find((card) => card.textContent.includes('Reduce Social'));
     const laterCard = cards.find((card) => card.textContent.includes('Maintain Video'));
@@ -161,13 +350,13 @@ describe('RecommendationsSection', () => {
 
   it('keeps decisions across Back to Insights and clears them for a new analysis', () => {
     render(<RecommendationHarness />);
-    const card = screen.getAllByRole('article')[0];
+    const card = screen.getAllByTestId('recommendation-card')[0];
 
     fireEvent.click(within(card).getByRole('button', { name: 'Approve' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to Insights' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Recommendations' }));
 
-    expect(within(screen.getAllByRole('article')[0]).getByRole('button', { name: 'Approved' })).toBeTruthy();
+    expect(within(screen.getAllByTestId('recommendation-card')[0]).getByRole('button', { name: 'Approved' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Start New Analysis' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Recommendations' }));
@@ -177,15 +366,15 @@ describe('RecommendationsSection', () => {
 
   it('filters recommendations by their review status', () => {
     render(<RecommendationHarness />);
-    const firstCard = screen.getAllByRole('article').find((card) => card.textContent.includes('Scale Search'));
+    const firstCard = screen.getAllByTestId('recommendation-card').find((card) => card.textContent.includes('Scale Search'));
     fireEvent.click(within(firstCard).getByRole('button', { name: 'Approve' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Approved (1)' }));
-    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.getAllByTestId('recommendation-card')).toHaveLength(1);
     expect(screen.getByText('Scale Search')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Pending (2)' }));
-    expect(screen.getAllByRole('article')).toHaveLength(2);
+    expect(screen.getAllByTestId('recommendation-card')).toHaveLength(2);
     expect(screen.queryByText('Scale Search')).toBeNull();
   });
 });

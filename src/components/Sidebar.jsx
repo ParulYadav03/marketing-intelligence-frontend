@@ -121,6 +121,7 @@ export default function Sidebar({
                 key={item.id}
                 type="button"
                 onClick={() => handleItemClick(item.id)}
+                aria-label={item.step}
                 aria-current={active ? 'page' : undefined}
                 title={collapsed ? item.step : undefined}
                 className={`group relative flex w-full items-center rounded-xl px-3 py-3 text-left transition-colors duration-200 ${

@@ -11,7 +11,12 @@ vi.mock('axios', () => ({
   },
 }));
 
-import { askQuestion, deleteAnalysis } from '../../src/services/api';
+import {
+  askQuestion,
+  deleteAnalysis,
+  generateMarketIcpProfile,
+  getRecommendations,
+} from '../../src/services/api';
 
 describe('askQuestion API contract', () => {
   beforeEach(() => {
@@ -52,5 +57,31 @@ describe('askQuestion API contract', () => {
     expect(deleteRequest).toHaveBeenCalledWith('/api/analyses/analysis-123', {
       params: { user_id: 'demo-user' },
     });
+  });
+
+  it('sends the selected market with recommendation generation', async () => {
+    const analysis = { channel_breakdown: [{ channel: 'Search', spend: 100, revenue: 200 }] };
+    await getRecommendations(analysis, null, 'Chile');
+
+    expect(post).toHaveBeenCalledWith(
+      '/api/recommendations',
+      JSON.stringify({ insights: analysis, market: 'Chile' }),
+      { headers: { 'Content-Type': 'application/json' } },
+    );
+  });
+
+  it('calls the existing market ICP endpoint with the selected market and analysis', async () => {
+    const analysis = {
+      kpis: { total_spend: 100, total_revenue: 250 },
+      channel_breakdown: [{ channel: 'Search', spend: 100, revenue: 250 }],
+    };
+
+    await generateMarketIcpProfile({ analysis, market: 'Chile' });
+
+    expect(post).toHaveBeenCalledWith(
+      '/api/recommendations/icp',
+      JSON.stringify({ market: 'Chile', analysis }),
+      { headers: { 'Content-Type': 'application/json' } },
+    );
   });
 });
