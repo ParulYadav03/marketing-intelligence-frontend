@@ -374,6 +374,7 @@ describe('App recommendation decision persistence', () => {
 
     const firstRender = render(<App />);
     expect(await screen.findByText('Saved analysis sessions (2)', { exact: true })).toBeTruthy();
+    expect(screen.getByText('2 Saved')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delete analysis first.csv' }));
     expect(
       await screen.findByText(
@@ -388,6 +389,7 @@ describe('App recommendation decision persistence', () => {
 
     expect(await screen.findByText('Analysis deleted')).toBeTruthy();
     expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    expect(screen.getByText('1 Saved')).toBeTruthy();
     expect(screen.queryByText('first.csv')).toBeNull();
     expect(screen.getAllByText('second.csv').length).toBeGreaterThan(0);
     expect(localStorage.getItem('lastAnalysis:demo-user')).toBeNull();

@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react';
+﻿import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Dashboard from './pages/Dashboard';
 import Sidebar from './components/Sidebar';
@@ -10,6 +10,16 @@ function getInitialCollapsed() {
   try { return localStorage.getItem(SIDEBAR_KEY) === '1'; } catch { return false; }
 }
 
+function getStoredHistoryCount() {
+  try {
+    const raw = localStorage.getItem('analysisHistory:demo-user');
+    const history = raw ? JSON.parse(raw) : [];
+    return Array.isArray(history) ? history.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -18,18 +28,11 @@ function AppLayout() {
   const [recommendationStatusesByScope, setRecommendationStatusesByScope] = useState({});
   const [recommendationsChatOpen, setRecommendationsChatOpen] = useState(false);
   const [sidebarAction, setSidebarAction] = useState(null);
+  const [historyCount, setHistoryCount] = useState(getStoredHistoryCount);
 
   useEffect(() => {
     try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch {}
   }, [collapsed]);
-
-  const historyCount = useMemo(() => {
-    try {
-      const raw = localStorage.getItem('analysisHistory:demo-user');
-      const arr = raw ? JSON.parse(raw) : [];
-      return Array.isArray(arr) ? arr.length : 0;
-    } catch { return 0; }
-  }, [location.pathname, sidebarAction?.nonce]);
 
   const updateRecommendationStatus = (analysisScope, recommendationId, status) => {
     setRecommendationStatusesByScope((previous) => ({
@@ -73,6 +76,7 @@ function AppLayout() {
       routeStep={routeStep}
       selectedMarket={selectedMarket}
       onMarketChange={setSelectedMarket}
+      onHistoryCountChange={setHistoryCount}
       sidebarAction={sidebarAction}
       onSidebarActionHandled={() => setSidebarAction(null)}
       recommendationStatusesByScope={recommendationStatusesByScope}

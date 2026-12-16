@@ -360,6 +360,7 @@ export default function Dashboard({
   routeStep = 1,
   selectedMarket: propSelectedMarket,
   onMarketChange,
+  onHistoryCountChange = NOOP,
   sidebarAction = null,
   onSidebarActionHandled = () => {},
   recommendationStatusesByScope = {},
@@ -388,6 +389,10 @@ export default function Dashboard({
   const [analysisToDelete, setAnalysisToDelete] = useState(null);
   const [deletingAnalysisIds, setDeletingAnalysisIds] = useState({});
   const [deleteToast, setDeleteToast] = useState(null);
+
+  useEffect(() => {
+    onHistoryCountChange(analysisHistory.length);
+  }, [analysisHistory.length, onHistoryCountChange]);
 
   useEffect(() => {
     if (!deleteToast) return undefined;
