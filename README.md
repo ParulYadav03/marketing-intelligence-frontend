@@ -7,9 +7,9 @@ The application accepts a synthetic marketing CSV, calculates campaign performan
 1. **Upload:** select a CSV file (maximum 5 MB).
 2. **Analyze Campaign Data:** calculate KPIs, channel performance, campaign performance, and daily trends. This metrics step is deterministic; it does not call an LLM.
 3. **Recommendations:** the backend sends the calculated metrics to Gemini and validates the generated recommendation response. There is no static recommendation fallback.
-4. **Review and export:** approve, reject, or leave recommendations pending. Export includes all recommendations and their current statuses.
+4. **Review and export:** approve, reject, or mark recommendations for later. Export includes all recommendations and their current statuses.
 
-Recommendation decisions are held in React memory for the current app session. They survive navigation between Insights and Recommendations, but are cleared by **Start New Analysis** or a full page reload. They are not restored from Supabase or localStorage.
+Recommendation decisions are stored by the backend in Supabase, scoped to the analysis and recommendation. They are loaded when the Recommendations screen opens and survive navigation and page reloads. Apply the `recommendation_decisions` table from the backend repository's `supabase/schema.sql` before using persisted decisions.
 
 ## CSV format and validation
 
@@ -49,7 +49,7 @@ Set `VITE_API_URL` in `.env` to the backend URL. For a local backend, use:
 VITE_API_URL=http://localhost:8000
 ```
 
-`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are optional and used by the existing analysis persistence/restore flow. They are not used to store recommendation review decisions. Never put `GEMINI_API_KEY` in the frontend environment.
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are optional and used by the existing analysis persistence/restore flow. Recommendation review decisions are stored through the backend API. Never put `GEMINI_API_KEY` in the frontend environment.
 
 Start the app:
 
@@ -71,7 +71,7 @@ Export is available after at least one recommendation is approved. It includes e
 title,channel,priority,status,spend,revenue,roas,action
 ```
 
-`status` is `Applied`, `Rejected`, or `Pending`. ROAS is calculated from revenue divided by spend when it is not already provided.
+`status` reflects the review decision (`Approved`, `Rejected`, `Later`, or `Pending`). ROAS is calculated from revenue divided by spend when it is not already provided.
 
 Insights CSV exports mark dates as text so spreadsheet apps do not reformat them into clipped date cells.
 

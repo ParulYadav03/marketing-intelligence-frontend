@@ -160,6 +160,40 @@ export async function getAppliedRecommendations(userId = 'demo-user') {
   }
 }
 
+export async function saveRecommendationStatus({
+  analysisId,
+  recommendationId,
+  status,
+  userId = 'demo-user',
+}) {
+  try {
+    const response = await client.post('/api/recommendations/status', JSON.stringify({
+      analysis_id: analysisId,
+      recommendation_id: recommendationId,
+      status,
+      user_id: userId,
+    }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+    return response.data;
+  } catch (error) {
+    console.error('Save recommendation status error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to save recommendation status.'));
+  }
+}
+
+export async function getRecommendationStatuses(analysisId, userId = 'demo-user') {
+  try {
+    const response = await client.get('/api/recommendations/status', {
+      params: { analysis_id: analysisId, user_id: userId },
+    });
+    return response.data;
+  } catch (error) {
+    console.error('Load recommendation statuses error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'Failed to load recommendation statuses.'));
+  }
+}
+
 export async function applyRecommendation(recommendation, userId = 'demo-user') {
   try {
     const payload = {

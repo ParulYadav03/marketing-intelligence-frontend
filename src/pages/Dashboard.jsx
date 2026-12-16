@@ -23,8 +23,10 @@ import {
   analyzeFile,
   askQuestion,
   getAnalysisHistory,
+  getRecommendationStatuses,
   getRecommendations,
   getSampleInsights,
+  saveRecommendationStatus,
 } from '../services/api';
 import {
   getLatestAnalysisFromDb,
@@ -35,6 +37,7 @@ import { isSupabaseConfigured } from '../services/supabase';
 const USER_ID = 'demo-user';
 const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
 const ANALYSIS_HISTORY_KEY = `analysisHistory:${USER_ID}`;
+const NOOP = () => {};
 
 const MARKETS = [
   { value: 'China', label: 'China', info: 'Luxury gifting, Xiaohongshu' },
@@ -360,6 +363,7 @@ export default function Dashboard({
   onSidebarActionHandled = () => {},
   recommendationStatusesByScope = {},
   onRecommendationStatusChange = () => {},
+  onRecommendationStatusesLoaded = NOOP,
   onClearRecommendationStatuses = () => {},
   recommendationsChatOpen = false,
   onRecommendationsChatOpenChange = () => {},
@@ -386,10 +390,16 @@ export default function Dashboard({
     const loadHistory = async () => {
       try {
         const res = await getAnalysisHistory(USER_ID);
-        const rows = Array.isArray(res?.analyses) ? res.analyses : Array.isArray(res) ? res : [];
+        const rows = Array.isArray(res?.analyses)
+          ? res.analyses
+          : Array.isArray(res?.history)
+            ? res.history
+            : Array.isArray(res)
+              ? res
+              : [];
         if (!cancelled && rows.length > 0) {
           const mapped = rows.map((row) => {
-            const analysis = row?.raw_response || row;
+            const analysis = row?.raw_response || row?.analysis || row;
             const insightsObj = normalizeInsights(analysis);
             return {
               id: String(row?.id || getAnalysisScope(analysis) || `${row?.file_name || 'analysis'}-${row?.created_at || Math.random()}`),
@@ -460,6 +470,8 @@ export default function Dashboard({
   const [fileInvalid, setFileInvalid] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
+  const [loadedRecommendationScopes, setLoadedRecommendationScopes] = useState({});
+  const [recommendationStatusErrors, setRecommendationStatusErrors] = useState({});
   const [recommendations, setRecommendations] = useState([]);
   const [restoring, setRestoring] = useState(false);
 
@@ -890,6 +902,62 @@ export default function Dashboard({
   const displayInsights = insights || normalizeInsights({});
   const displayRecommendations = recommendations;
   const analysisScope = getAnalysisScope(analysisRaw);
+  const loadingRecommendationStatuses =
+    activeStep === 3 && hasAnalysis && !loadedRecommendationScopes[analysisScope];
+  useEffect(() => {
+    if (
+      activeStep !== 3 ||
+      !hasAnalysis ||
+      !analysisScope ||
+      loadedRecommendationScopes[analysisScope]
+    ) return undefined;
+
+    let cancelled = false;
+    getRecommendationStatuses(analysisScope, USER_ID)
+      .then((response) => {
+        if (!cancelled) {
+          setRecommendationStatusErrors((previous) => {
+            const next = { ...previous };
+            delete next[analysisScope];
+            return next;
+          });
+          onRecommendationStatusesLoaded(
+            analysisScope,
+            response?.statuses && typeof response.statuses === 'object'
+              ? response.statuses
+              : {},
+          );
+          setLoadedRecommendationScopes((previous) => ({
+            ...previous,
+            [analysisScope]: true,
+          }));
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setRecommendationStatusErrors((previous) => ({
+            ...previous,
+            [analysisScope]:
+              error.message || 'Could not load saved recommendation decisions.',
+          }));
+          setLoadedRecommendationScopes((previous) => ({
+            ...previous,
+            [analysisScope]: true,
+          }));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeStep,
+    analysisScope,
+    hasAnalysis,
+    loadedRecommendationScopes,
+    onRecommendationStatusesLoaded,
+  ]);
+
   const parsedCsv = useMemo(() => parseInsightsCsv(fileContent), [fileContent]);
   const hasCsvContent = Boolean(fileContent.trim());
   const useCsvData = hasCsvContent && !parsedCsv.error && parsedCsv.rows.length > 0;
@@ -1673,17 +1741,24 @@ export default function Dashboard({
           ) : (
             <RecommendationsSection
               key={analysisScope}
+              statusError={recommendationStatusErrors[analysisScope] || ''}
               statuses={recommendationStatusesByScope[analysisScope] ?? {}}
-              onStatusChange={(recommendationId, status) =>
-                onRecommendationStatusChange(analysisScope, recommendationId, status)
-              }
+              onStatusChange={async (recommendationId, status) => {
+                await saveRecommendationStatus({
+                  analysisId: analysisScope,
+                  recommendationId,
+                  status,
+                  userId: USER_ID,
+                });
+                onRecommendationStatusChange(analysisScope, recommendationId, status);
+              }}
               recommendations={displayRecommendations}
               channelData={displayInsights.channelData}
               market={selectedMarket || analysisRaw?.market || ''}
               kpis={filteredKpis || displayInsights?.kpis || {}}
               fileName={analysisRaw?.file_name || analysisRaw?.filename || selectedFile?.name || 'Uploaded data'}
               title="Strategic Recommendations"
-              loading={loadingRecommendations}
+              loading={loadingRecommendations || loadingRecommendationStatuses}
               canApplyAll={recommendations.length > 0}
               onStartOver={handleStartOver}
               error={uploadError}

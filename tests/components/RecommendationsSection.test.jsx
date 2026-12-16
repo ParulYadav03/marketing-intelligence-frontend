@@ -117,7 +117,7 @@ describe('RecommendationsSection', () => {
     vi.restoreAllMocks();
   });
 
-  it('updates statuses, prevents repeat decisions, and exports all recommendations with status/KPIs/market', () => {
+  it('updates statuses, prevents repeat decisions, and exports all recommendations with status/KPIs/market', async () => {
     render(<RecommendationHarness />);
 
     const cards = screen.getAllByRole('article');
@@ -136,9 +136,9 @@ describe('RecommendationsSection', () => {
     expect(summary).toContain('Later: 1');
     expect(summary).toContain('Pending: 0');
 
-    expect(within(approvedCard).getByRole('button', { name: 'Approved' })).toBeTruthy();
-    expect(within(rejectedCard).getByRole('button', { name: 'Rejected' })).toBeTruthy();
-    expect(within(laterCard).getByRole('button', { name: 'Later' })).toBeTruthy();
+    expect(await within(approvedCard).findByRole('button', { name: 'Approved' })).toBeTruthy();
+    expect(await within(rejectedCard).findByRole('button', { name: 'Rejected' })).toBeTruthy();
+    expect(await within(laterCard).findByRole('button', { name: 'Later' })).toBeTruthy();
     expect(within(approvedCard).getAllByText('Approved').length).toBeGreaterThan(0);
     expect(within(rejectedCard).getAllByText('Rejected').length).toBeGreaterThan(0);
     expect(within(laterCard).getAllByText('Later').length).toBeGreaterThan(0);

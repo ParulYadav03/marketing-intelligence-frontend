@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Dashboard from './pages/Dashboard';
 import Sidebar from './components/Sidebar';
@@ -40,6 +40,15 @@ function AppLayout() {
       },
     }));
   };
+  const loadRecommendationStatuses = useCallback((analysisScope, statuses) => {
+    setRecommendationStatusesByScope((previous) => ({
+      ...previous,
+      [analysisScope]: {
+        ...(previous[analysisScope] || {}),
+        ...statuses,
+      },
+    }));
+  }, []);
   const clearRecommendationStatuses = () => setRecommendationStatusesByScope({});
 
   const isHistoryPage = location.pathname === '/history';
@@ -68,6 +77,7 @@ function AppLayout() {
       onSidebarActionHandled={() => setSidebarAction(null)}
       recommendationStatusesByScope={recommendationStatusesByScope}
       onRecommendationStatusChange={updateRecommendationStatus}
+      onRecommendationStatusesLoaded={loadRecommendationStatuses}
       onClearRecommendationStatuses={clearRecommendationStatuses}
       recommendationsChatOpen={recommendationsChatOpen}
       onRecommendationsChatOpenChange={setRecommendationsChatOpen}

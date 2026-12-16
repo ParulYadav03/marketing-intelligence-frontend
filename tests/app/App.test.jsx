@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
-import { askQuestion, getRecommendations } from '../../src/services/api';
+import {
+  askQuestion,
+  getRecommendationStatuses,
+  getRecommendations,
+  saveRecommendationStatus,
+} from '../../src/services/api';
 
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
   askQuestion: vi.fn(),
   getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
+  getRecommendationStatuses: vi.fn(async () => ({ statuses: {} })),
   getRecommendations: vi.fn(async () => ({
     recommendations: [
       {
@@ -32,9 +38,21 @@ vi.mock('../../src/services/api', () => ({
         roi: -50,
         action: 'Reduce Social budget.',
       },
+      {
+        id: 'rec-3',
+        title: 'Maintain Video',
+        channel: 'YouTube',
+        priority: 'Low',
+        effort: 'Low',
+        spend: 50,
+        revenue: 100,
+        roi: 100,
+        action: 'Maintain Video investment.',
+      },
     ],
     summary: { high_count: 1, estimated_impact: 'Positive' },
   })),
+  saveRecommendationStatus: vi.fn(async () => ({ success: true, saved: true })),
   getSampleInsights: vi.fn(),
 }));
 
@@ -48,7 +66,7 @@ vi.mock('../../src/services/supabaseDb', () => ({
   saveAnalysisToDb: vi.fn(),
 }));
 
-describe('App recommendation session state', () => {
+describe('App recommendation decision persistence', () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem(
@@ -63,6 +81,10 @@ describe('App recommendation session state', () => {
     window.history.replaceState({}, '', '/recommendations');
     getRecommendations.mockClear();
     askQuestion.mockClear();
+    getRecommendationStatuses.mockReset();
+    getRecommendationStatuses.mockResolvedValue({ statuses: {} });
+    saveRecommendationStatus.mockReset();
+    saveRecommendationStatus.mockResolvedValue({ success: true, saved: true });
   });
 
   afterEach(() => {
@@ -71,13 +93,13 @@ describe('App recommendation session state', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('keeps decisions across route changes without persisting them', async () => {
+  it('keeps decisions across route changes and clears them for a new analysis', async () => {
     render(<App />);
 
-    await screen.findAllByRole('button', { name: 'Approve' });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Reject' })[1]);
+    const cards = await screen.findAllByRole('article');
+    fireEvent.click(within(cards[0]).getByRole('button', { name: 'Approve' }));
     expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
+    fireEvent.click(within(cards[1]).getByRole('button', { name: 'Reject' }));
     expect(await screen.findByRole('button', { name: 'Rejected' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to Insights' }));
@@ -93,6 +115,56 @@ describe('App recommendation session state', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Start New Analysis' }));
     expect(await screen.findByText('Configure Market & Campaign Dataset')).toBeTruthy();
     expect(localStorage.getItem('lastAnalysis:demo-user')).toBeNull();
+  });
+
+  it('restores a saved recommendation decision after the app reloads', async () => {
+    const persistedStatuses = {};
+    getRecommendationStatuses.mockImplementation(async (analysisId) => ({
+      statuses: persistedStatuses[analysisId] || {},
+    }));
+    saveRecommendationStatus.mockImplementation(async ({ analysisId, recommendationId, status }) => {
+      persistedStatuses[analysisId] = {
+        ...(persistedStatuses[analysisId] || {}),
+        [recommendationId]: status,
+      };
+      return { success: true, saved: true };
+    });
+
+    const firstRender = render(<App />);
+    const cards = await screen.findAllByRole('article');
+    fireEvent.click(within(cards[0]).getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
+    fireEvent.click(within(cards[1]).getByRole('button', { name: 'Reject' }));
+    expect(await screen.findByRole('button', { name: 'Rejected' })).toBeTruthy();
+    fireEvent.click(within(cards[2]).getByRole('button', { name: 'Later' }));
+    expect(await screen.findByText(/Decision: Later/)).toBeTruthy();
+
+    expect(saveRecommendationStatus).toHaveBeenNthCalledWith(1, {
+      analysisId: 'analysis-session',
+      recommendationId: 'rec-1',
+      status: 'approved',
+      userId: 'demo-user',
+    });
+    expect(saveRecommendationStatus).toHaveBeenNthCalledWith(2, {
+      analysisId: 'analysis-session',
+      recommendationId: 'rec-2',
+      status: 'rejected',
+      userId: 'demo-user',
+    });
+    expect(saveRecommendationStatus).toHaveBeenNthCalledWith(3, {
+      analysisId: 'analysis-session',
+      recommendationId: 'rec-3',
+      status: 'later',
+      userId: 'demo-user',
+    });
+
+    firstRender.unmount();
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Rejected' })).toBeTruthy();
+    expect(await screen.findByText(/Decision: Later/)).toBeTruthy();
+    expect(getRecommendationStatuses).toHaveBeenLastCalledWith('analysis-session', 'demo-user');
   });
 
   it('displays ask responses with evidence grounded in the saved analysis context', async () => {

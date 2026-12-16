@@ -62,7 +62,7 @@ function normalizeStatus(status) {
 function statusBadge(status) {
   if (status === 'approved') return { label: 'Approved', className: 'border-[#CFE0D6] bg-[#E6F0E9] text-[#315D4A]' };
   if (status === 'rejected') return { label: 'Rejected', className: 'border-[#E8C9C5] bg-[#F9E6E3] text-[#8F3E35]' };
-  if (status === 'later') return { label: 'Pending Review', className: 'border-[#EAD5AD] bg-[#FAF0DC] text-[#795A2A]' };
+  if (status === 'later') return { label: 'Later', className: 'border-[#EAD5AD] bg-[#FAF0DC] text-[#795A2A]' };
   return { label: 'Pending Review', className: 'border-[#EAD5AD] bg-[#FAF0DC] text-[#795A2A]' };
 }
 
@@ -81,6 +81,7 @@ export default function RecommendationsSection({
   loading = false,
   canApplyAll = true,
   error = '',
+  statusError = '',
   statuses = {},
   onStatusChange = () => {},
   onStartOver,
@@ -98,6 +99,8 @@ export default function RecommendationsSection({
 }) {
   const [activeFilter, setActiveFilter] = useState('All');
   const [exportError, setExportError] = useState('');
+  const [statusSaveError, setStatusSaveError] = useState('');
+  const [savingStatuses, setSavingStatuses] = useState({});
   const [historySaved, setHistorySaved] = useState(false);
 
   const filtered = useMemo(() => {
@@ -129,20 +132,35 @@ export default function RecommendationsSection({
   const hasPendingRecommendations = statusCounts.pending > 0;
   const allRecommendationsReviewed = recommendations.length > 0 && statusCounts.pending === 0;
 
-  const handleStatusChange = (rec, status) => {
+  const handleStatusChange = async (rec, status) => {
     const recId = getRecommendationId(rec);
-    if (!recId || loading) return;
+    if (!recId || loading || savingStatuses[recId]) return;
     const current = normalizeStatus(statuses[recId]);
     if (current !== 'pending') return; // keep one-time decision to avoid breaking existing apply flow
-    onStatusChange(recId, status);
-    setExportError('');
+    setSavingStatuses((previous) => ({ ...previous, [recId]: true }));
+    setStatusSaveError('');
+    try {
+      await onStatusChange(recId, status, rec);
+      setExportError('');
+    } catch (saveError) {
+      console.error('Recommendation status save failed:', saveError);
+      setStatusSaveError(saveError.message || 'Could not save recommendation decision.');
+    } finally {
+      setSavingStatuses((previous) => {
+        const next = { ...previous };
+        delete next[recId];
+        return next;
+      });
+    }
   };
 
   const handleApproveAll = () => {
     if (loading || !canApplyAll) return;
     recommendations.forEach((recommendation) => {
       const recId = getRecommendationId(recommendation);
-      if (recId && normalizeStatus(statuses[recId]) === 'pending') onStatusChange(recId, 'approved');
+      if (recId && normalizeStatus(statuses[recId]) === 'pending') {
+        void handleStatusChange(recommendation, 'approved');
+      }
     });
   };
 
@@ -271,6 +289,12 @@ export default function RecommendationsSection({
       {error && (
         <div role="alert" className="rounded-lg border border-error/20 bg-error/5 px-4 py-2.5 text-sm text-error">
           {error}
+        </div>
+      )}
+
+      {(statusError || statusSaveError) && (
+        <div role="alert" className="rounded-lg border border-error/20 bg-error/5 px-4 py-2.5 text-sm text-error">
+          {statusSaveError || statusError}
         </div>
       )}
 
@@ -462,7 +486,7 @@ export default function RecommendationsSection({
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'approved')}
-                        disabled={status !== 'pending' || loading}
+                        disabled={status !== 'pending' || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isApproved
                             ? 'border-[#173F35] bg-[#173F35] text-white'
@@ -470,12 +494,12 @@ export default function RecommendationsSection({
                         }`}
                       >
                         {isApproved && <Check size={11} />}
-                        {isApproved ? 'Approved' : 'Approve'}
+                        {savingStatuses[recId] ? 'Saving…' : isApproved ? 'Approved' : 'Approve'}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'rejected')}
-                        disabled={status !== 'pending' || loading}
+                        disabled={status !== 'pending' || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isRejected
                             ? 'border-[#A94C43] bg-[#A94C43] text-white'
@@ -483,12 +507,12 @@ export default function RecommendationsSection({
                         }`}
                       >
                         {isRejected && <X size={11} />}
-                        {isRejected ? 'Rejected' : 'Reject'}
+                        {savingStatuses[recId] ? 'Saving…' : isRejected ? 'Rejected' : 'Reject'}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'later')}
-                        disabled={status !== 'pending' || loading}
+                        disabled={status !== 'pending' || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isLater
                             ? 'border-[#C9A96E] bg-[#FAF0DC] text-[#795A2A]'
@@ -496,7 +520,7 @@ export default function RecommendationsSection({
                         }`}
                       >
                         <Clock3 size={11} />
-                        {isLater ? 'Later' : 'Later'}
+                        {savingStatuses[recId] ? 'Saving…' : 'Later'}
                       </button>
                     </div>
                   </div>

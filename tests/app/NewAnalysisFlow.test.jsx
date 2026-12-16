@@ -7,6 +7,8 @@ import { analyzeFile } from '../../src/services/api';
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
   getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
+  getRecommendationStatuses: vi.fn(async () => ({ statuses: {} })),
+  saveRecommendationStatus: vi.fn(async () => ({ success: true, saved: true })),
   getRecommendations: vi.fn(async () => ({
     recommendations: [
       {
