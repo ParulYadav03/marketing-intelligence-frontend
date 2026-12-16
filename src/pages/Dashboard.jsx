@@ -20,6 +20,7 @@ import {
 } from '../utils/recommendationScope';
 import {
   analyzeFile,
+  askQuestion,
   getRecommendations,
   getSampleInsights,
 } from '../services/api';
@@ -49,6 +50,13 @@ const STEP_COPY = {
 
 const USER_ID = 'demo-user';
 const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
+
+const MARKETS = [
+  { value: 'China', label: 'China', info: 'Luxury gifting, Xiaohongshu' },
+  { value: 'United Kingdom (London)', label: 'United Kingdom (London)', info: 'Harrods, heritage' },
+  { value: 'Chile', label: 'Chile', info: 'Santiago events' },
+  { value: 'United States', label: 'United States', info: 'NYC/LA, Sephora niche' },
+];
 const UPLOAD_STORAGE_KEY = 'marketing_upload';
 
 function safeParse(json) {
@@ -311,6 +319,11 @@ export default function Dashboard({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const [selectedMarket, setSelectedMarket] = useState('China');
+  const [chatInput, setChatInput] = useState('');
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState('');
 
   // Lazy init from localStorage so refresh on /results or /recommendations doesn't flash to upload.
   const [analysisRaw, setAnalysisRaw] = useState(() => {
@@ -353,6 +366,51 @@ export default function Dashboard({
   const [recommendations, setRecommendations] = useState([]);
   const [recommendationsSummary, setRecommendationsSummary] = useState(null);
   const [restoring, setRestoring] = useState(false);
+
+  const handleAskAi = async (questionOverride) => {
+    const question = String(questionOverride ?? chatInput).trim();
+    if (!question || chatLoading) return;
+
+    const userMessage = { role: 'user', content: question };
+    const nextMessages = [...chatMessages, userMessage];
+    setChatMessages(nextMessages);
+    setChatInput('');
+    setChatError('');
+    setChatLoading(true);
+
+    try {
+      const context = analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket };
+      const response = await askQuestion(question, {
+        market: selectedMarket,
+        context,
+        history: nextMessages,
+      });
+
+      let answer = '';
+      if (typeof response === 'string') {
+        answer = response;
+      } else if (response?.answer || response?.response || response?.message) {
+        answer = response.answer || response.response || response.message;
+      } else if (response?.evidence || response?.next_action || response?.nextAction) {
+        const evidence = response.evidence || response.reason || '';
+        const nextAction = response.next_action || response.nextAction || response.action || '';
+        answer = `Evidence:\n${evidence}\n\nNext Action:\n${nextAction}`;
+      } else {
+        answer = JSON.stringify(response, null, 2);
+      }
+
+      setChatMessages((prev) => [...prev, { role: 'assistant', content: answer }]);
+    } catch (error) {
+      console.error('Ask AI failed:', error);
+      setChatError('AI unavailable');
+      setChatMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: 'AI unavailable', isError: true },
+      ]);
+    } finally {
+      setChatLoading(false);
+    }
+  };
 
   const activeStep = routeStep;
   const isRecommendationsStep = activeStep === 3;
@@ -537,8 +595,9 @@ export default function Dashboard({
     setLoading(true);
     try {
       const analysisResult = {
-        ...(await analyzeFile(selectedFile)),
+        ...(await analyzeFile(selectedFile, { market: selectedMarket })),
         client_analysis_id: createAnalysisScopeId(),
+        market: selectedMarket,
       };
       console.log('Analyze result (dashboard):', analysisResult);
 
@@ -606,8 +665,9 @@ export default function Dashboard({
     setLoading(true);
     try {
       const sampleResult = {
-        ...(await getSampleInsights()),
+        ...(await getSampleInsights({ market: selectedMarket })),
         client_analysis_id: createAnalysisScopeId(),
+        market: selectedMarket,
       };
       console.log('Sample insights result:', sampleResult);
       onClearRecommendationStatuses();
@@ -906,6 +966,37 @@ export default function Dashboard({
         />
       </div>
 
+      <div className="fade-in grid gap-4 md:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+        <div className="rounded-2xl border border-border bg-white p-4">
+          <label htmlFor="market-select" className="block text-sm font-medium text-muted">
+            Target Market
+          </label>
+          <select
+            id="market-select"
+            value={selectedMarket}
+            onChange={(e) => setSelectedMarket(e.target.value)}
+            className="mt-2 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-medium text-text outline-none focus:border-primary"
+          >
+            {MARKETS.map((market) => (
+              <option key={market.value} value={market.value}>
+                {market.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-3 text-sm text-muted">
+            Selected market: <span className="font-semibold text-text">{selectedMarket}</span>
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#DCE8E2] bg-[#F7FAF8] p-4">
+          <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">Market Focus</p>
+          <p className="mt-2 text-base font-semibold text-text">{selectedMarket}</p>
+          <p className="mt-1 text-sm text-muted">
+            {MARKETS.find((m) => m.value === selectedMarket)?.info}
+          </p>
+        </div>
+      </div>
+
       {!isRecommendationsHeader && (
         <section
           className={
@@ -1125,6 +1216,102 @@ export default function Dashboard({
               </div>
 
               <KpiCards kpis={filteredKpis} comparisons={comparisonDeltas} />
+
+              <div className="card fade-in rounded-2xl p-5 sm:p-6">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">Ask AI</p>
+                    <h3 className="mt-1 text-lg font-semibold text-text">Chat about this analysis</h3>
+                    <p className="mt-1 text-sm text-muted">
+                      Ask a question about your results for <span className="font-medium text-text">{selectedMarket}</span>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {[
+                    'Which market is performing best?',
+                    'Where are we spending inefficiently?',
+                    'Which campaign should receive more attention?',
+                    'What should Maison Allelique consider doing next?',
+                  ].map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      onClick={() => handleAskAi(suggestion)}
+                      disabled={chatLoading}
+                      className="rounded-full border border-border bg-white px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-primary/5 disabled:opacity-60"
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-4 space-y-3">
+                  {chatMessages.length === 0 && !chatLoading && (
+                    <div className="rounded-xl border border-dashed border-border bg-background/40 px-4 py-4 text-sm text-muted">
+                      Ask about this analysis to get evidence-based guidance.
+                    </div>
+                  )}
+
+                  {chatMessages.map((msg, index) => (
+                    <div
+                      key={`${msg.role}-${index}`}
+                      className={`rounded-xl px-4 py-3 text-sm ${
+                        msg.role === 'user'
+                          ? 'ml-auto max-w-[90%] bg-primary text-white'
+                          : msg.isError
+                            ? 'border border-error/20 bg-error/5 text-error'
+                            : 'border border-border bg-white text-text'
+                      }`}
+                    >
+                      {msg.role === 'assistant' && !msg.isError ? (
+                        <div className="space-y-2 whitespace-pre-wrap">
+                          {String(msg.content)}
+                        </div>
+                      ) : (
+                        <div className="whitespace-pre-wrap">{msg.content}</div>
+                      )}
+                    </div>
+                  ))}
+
+                  {chatLoading && (
+                    <div className="rounded-xl border border-border bg-white px-4 py-3 text-sm text-muted">
+                      AI is thinking...
+                    </div>
+                  )}
+                </div>
+
+                {chatError && !chatLoading && (
+                  <p className="mt-3 text-sm text-error">{chatError}</p>
+                )}
+
+                <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAskAi();
+                      }
+                    }}
+                    placeholder="Ask about this analysis..."
+                    className="w-full flex-1 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text outline-none focus:border-primary"
+                    disabled={chatLoading}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAskAi()}
+                    disabled={chatLoading || !chatInput.trim()}
+                    className="btn-primary !px-5 !py-3"
+                  >
+                    {chatLoading ? 'Thinking...' : 'Send'}
+                  </button>
+                </div>
+              </div>
+
               <ChartsSection
                 channelData={filteredChannelData}
                 weeklyTrend={filteredTrend}

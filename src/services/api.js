@@ -34,15 +34,16 @@ export async function uploadCSV(file) {
   }
 }
 
-export async function analyzeFile(file, { timeoutMs = ANALYZE_REQUEST_TIMEOUT_MS } = {}) {
+export async function analyzeFile(file, { timeoutMs = ANALYZE_REQUEST_TIMEOUT_MS, market } = {}) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const formData = new FormData();
     formData.append('file', file);
+    if (market) formData.append('market', market);
 
-    console.log('Analyze file request:', { name: file?.name, size: file?.size });
+    console.log('Analyze file request:', { name: file?.name, size: file?.size, market });
     const response = await client.post('/api/analyze', formData, {
       signal: controller.signal,
     });
@@ -59,15 +60,31 @@ export async function analyzeFile(file, { timeoutMs = ANALYZE_REQUEST_TIMEOUT_MS
   }
 }
 
-export async function analyzeData(data) {
+export async function analyzeData(data, { market } = {}) {
   try {
-    console.log('Analyze request payload:', { data });
-    const response = await client.post('/api/analyze', JSON.stringify({ data }));
+    const payload = market ? { data, market } : { data };
+    console.log('Analyze request payload:', payload);
+    const response = await client.post('/api/analyze', JSON.stringify(payload));
     console.log('Analyze response:', response.data);
     return response.data;
   } catch (error) {
     console.error('Analyze error:', error?.response?.data || error);
     throw new Error(getErrorMessage(error, 'Failed to analyze data.'));
+  }
+}
+
+export async function askQuestion(question, { market, context, history } = {}) {
+  try {
+    const payload = { question, market, context, history };
+    console.log('Ask request payload:', payload);
+    const response = await client.post('/api/ask', JSON.stringify(payload), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+    console.log('Ask response:', response.data);
+    return response.data;
+  } catch (error) {
+    console.error('Ask error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'AI unavailable'));
   }
 }
 
@@ -160,9 +177,11 @@ export async function applyRecommendation(recommendation, userId = 'demo-user') 
   }
 }
 
-export async function getSampleInsights() {
+export async function getSampleInsights({ market } = {}) {
   try {
-    const response = await client.get('/api/analyze/sample');
+    const response = await client.get('/api/analyze/sample', {
+      params: market ? { market } : undefined,
+    });
     console.log('Sample insights response:', response.data);
     return response.data;
   } catch (error) {
