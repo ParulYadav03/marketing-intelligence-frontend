@@ -268,15 +268,97 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
     expect(askQuestion.mock.calls[0][0]).toBe(askQuestion.mock.calls[1][0]);
   });
 
-  it('does not display numeric claims absent from the supplied analysis', async () => {
-    askQuestion.mockResolvedValue({ answer: 'The campaign achieved 999% ROI.' });
+  it('shows unverified numbers with a soft warning and a retry action', async () => {
+    const analysis = analysisFor('China', {
+      kpis: { total_spend: 2500, total_revenue: 9700, roi: 288, conversions: 12 },
+      channel_breakdown: [
+        { channel: 'Spring Sale', spend: 2500, revenue: 9700, roi: 288 },
+      ],
+      weeklyTrend: [],
+    });
+    seedScreen2({ analysis, csv: '' });
+    askQuestion.mockResolvedValue({ answer: 'Revenue 999999 (fake).' });
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     render(<App />);
     await screen.findByText('AI connected');
-    fireEvent.click(screen.getByRole('button', { name: /Which campaign needs attention/ }));
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
+      target: { value: 'Which campaign needs attention?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
 
-    expect(await screen.findByText(/could not verify the numbers/i)).toBeTruthy();
-    expect(screen.queryByText('The campaign achieved 999% ROI.')).toBeNull();
+    expect(await screen.findByText('Revenue 999999 (fake).')).toBeTruthy();
+    expect(warning).toHaveBeenCalledWith(
+      'Ask AMIA answer contains numbers not found in the supplied analysis.',
+      expect.objectContaining({
+        numbers: [expect.objectContaining({ token: '999999', value: 999999 })],
+      }),
+    );
+    expect(await screen.findByText('Numbers could not be fully verified')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  it('accepts currency formatting, separators, and rounded analysis values', async () => {
+    const analysis = analysisFor('China', {
+      kpis: {
+        total_spend: 2500,
+        total_revenue: 9700,
+        roi: 351.159,
+        conversions: 12,
+      },
+      channel_breakdown: [
+        { channel: 'Spring Sale', spend: 2500, revenue: 9700, roi: 351.159 },
+      ],
+      weeklyTrend: [],
+    });
+    seedScreen2({ analysis, csv: '' });
+    askQuestion.mockResolvedValue({
+      answer: 'Spring Sale generated ¥9,700 revenue with an ROI of 351.16%.',
+    });
+    render(<App />);
+    await screen.findByText('AI connected');
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
+      target: { value: 'Which campaign needs attention?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+
+    expect(
+      await screen.findByText('Spring Sale generated ¥9,700 revenue with an ROI of 351.16%.'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Numbers could not be fully verified')).toBeNull();
+  });
+
+  it('accepts formatted spend that matches the supplied analysis value', async () => {
+    const analysis = analysisFor('China', {
+      kpis: { total_spend: 2500, total_revenue: 5000, roi: 100, conversions: 12 },
+      weeklyTrend: [],
+    });
+    seedScreen2({ analysis, csv: '' });
+    askQuestion.mockResolvedValue({ answer: 'The campaign used $2,500 spend.' });
+    render(<App />);
+    await screen.findByText('AI connected');
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
+      target: { value: 'How much did the campaign spend?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+
+    expect(await screen.findByText('The campaign used $2,500 spend.')).toBeTruthy();
+    expect(screen.queryByText('Numbers could not be fully verified')).toBeNull();
+  });
+
+  it('accepts text-only advice without requiring numeric evidence', async () => {
+    askQuestion.mockResolvedValue({
+      answer: '1. Prioritize the campaign with the strongest observed conversion intent.\n2. Review performance again next week.',
+    });
+    render(<App />);
+    await screen.findByText('AI connected');
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
+      target: { value: 'Which campaign should I prioritize?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+
+    expect(await screen.findByText(/Prioritize the campaign with the strongest observed conversion intent/)).toBeTruthy();
+    expect(await screen.findByText(/Review performance again next week/)).toBeTruthy();
+    expect(screen.queryByText('Numbers could not be fully verified')).toBeNull();
   });
 
   it('shows a typing indicator and serializes rapid chat submissions', async () => {

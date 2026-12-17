@@ -112,8 +112,6 @@ function AppLayout() {
       },
     }));
   }, []);
-  const clearRecommendationStatuses = () => setRecommendationStatusesByScope({});
-
   const isHistoryPage = location.pathname === '/history';
   const isMarketComparisonPage = location.pathname === '/market-comparison';
   const activeStep = isHistoryPage ? 5 : isMarketComparisonPage ? 4 : location.pathname === '/recommendations' ? 3 : (location.pathname === '/results' || location.pathname === '/insights') ? 2 : 1;
@@ -167,7 +165,6 @@ function AppLayout() {
       recommendationStatusesByScope={recommendationStatusesByScope}
       onRecommendationStatusChange={updateRecommendationStatus}
       onRecommendationStatusesLoaded={loadRecommendationStatuses}
-      onClearRecommendationStatuses={clearRecommendationStatuses}
       recommendationsChatOpen={recommendationsChatOpen}
       onRecommendationsChatOpenChange={setRecommendationsChatOpen}
     />

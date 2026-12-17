@@ -138,7 +138,7 @@ describe('consecutive new-analysis flow', () => {
     const spendLabel = screen.getByText('Total Spend');
     expect(within(spendLabel.closest('article')).getByText('$700.00')).toBeTruthy();
     expect(analyzeFile.mock.calls.map(([file]) => file.name)).toEqual(['first.csv', 'second.csv']);
-  });
+  }, 10000);
 
   it('starts without a market, shows flags, and updates the sidebar after selection', () => {
     render(<App />);

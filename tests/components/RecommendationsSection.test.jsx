@@ -78,6 +78,10 @@ function RecommendationHarness({
   marketIcpLoading = false,
   marketIcpError = '',
   channelData = [],
+  onSaveHistory = vi.fn(),
+  historySaved = false,
+  recommendationError = '',
+  onRetryRecommendations = vi.fn(),
 } = {}) {
   const [statuses, setStatuses] = useState({});
   const [showRecommendations, setShowRecommendations] = useState(true);
@@ -100,6 +104,10 @@ function RecommendationHarness({
       marketIcpLoading={marketIcpLoading}
       marketIcpError={marketIcpError}
       simulatorData={simulatorData}
+      onSaveHistory={onSaveHistory}
+      historySaved={historySaved}
+      recommendationError={recommendationError}
+      onRetryRecommendations={onRetryRecommendations}
       kpis={{ revenue: 1000, spend: 400, roi: 2.5, conversions: 120, ctr: 1.8, cpa: 3.33 }}
       statuses={statuses}
       onStatusChange={(id, status) => setStatuses((previous) => ({ ...previous, [id]: status }))}
@@ -268,8 +276,8 @@ describe('RecommendationsSection', () => {
           conversions: 11,
         }))}
         channelData={[
-          { channel: 'Google', roi: -20.58 },
-          { channel: 'Meta', roi: 12.4 },
+            { channel: 'Google', roi: -20.58, spend: 100, revenue: 250, conversions: 11 },
+            { channel: 'Meta', roi: 12.4, spend: 80, revenue: 40, conversions: 11 },
         ]}
       />,
     );
@@ -298,6 +306,35 @@ describe('RecommendationsSection', () => {
     );
     fireEvent.change(adjustment, { target: { value: '-10' } });
     expect(screen.getByText('Lower spend may reduce visibility in this market')).toBeTruthy();
+  });
+
+  it('shows a finite zero ROI when the source budget is zero', () => {
+    render(
+      <RecommendationHarness
+        simulatorData={{ spend: 0, revenue: 100, roi: null }}
+      />,
+    );
+
+    expect(screen.getAllByText('0.00%').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/NaN|Infinity/)).toBeNull();
+  });
+
+  it('disables repeated history saves while saving and marks completion', async () => {
+    let finishSave;
+    const onSaveHistory = vi.fn(
+      () => new Promise((resolve) => { finishSave = resolve; }),
+    );
+    render(<RecommendationHarness onSaveHistory={onSaveHistory} />);
+
+    const saveButton = screen.getByRole('button', { name: 'Save to Analysis History' });
+    fireEvent.click(saveButton);
+    expect(await screen.findByRole('button', { name: 'Saving...' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Saving...' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Saving...' }));
+    expect(onSaveHistory).toHaveBeenCalledTimes(1);
+
+    finishSave();
+    expect(await screen.findByRole('button', { name: 'Saved to Analysis History' })).toBeTruthy();
   });
 
   it('resets the simulator on market change and shows an empty-data state without invented numbers', () => {
@@ -333,7 +370,7 @@ describe('RecommendationsSection', () => {
     expect(within(strategyPanel).getByText('No ICP profile is loaded for this market.')).toBeTruthy();
   });
 
-  it('updates statuses, prevents repeat decisions, and exports all recommendations with status/KPIs/market', async () => {
+  it('updates statuses, allows changing decisions, and exports decisions with KPIs/market', async () => {
     render(<RecommendationHarness />);
 
     const cards = screen.getAllByTestId('recommendation-card');
@@ -360,8 +397,8 @@ describe('RecommendationsSection', () => {
     expect(within(laterCard).getAllByText('Later').length).toBeGreaterThan(0);
 
     expect(within(approvedCard).getByRole('button', { name: 'Approved' }).disabled).toBe(true);
-    expect(within(approvedCard).getByRole('button', { name: 'Reject' }).disabled).toBe(true);
-    expect(within(rejectedCard).getByRole('button', { name: 'Approve' }).disabled).toBe(true);
+    expect(within(approvedCard).getByRole('button', { name: 'Reject' }).disabled).toBe(false);
+    expect(within(rejectedCard).getByRole('button', { name: 'Approve' }).disabled).toBe(false);
     expect(within(rejectedCard).getByRole('button', { name: 'Rejected' }).disabled).toBe(true);
     expect(within(laterCard).getByRole('button', { name: 'Later' }).disabled).toBe(true);
 
@@ -373,6 +410,18 @@ describe('RecommendationsSection', () => {
     expect(lines[1]).toBe('United Kingdom (London),1000,400,2.5,120,1.8,3.33,Scale Search,Google,High,,Approved,+$150 revenue,Strong ROI');
     expect(lines[2]).toBe('United Kingdom (London),1000,400,2.5,120,1.8,3.33,Reduce Social,Meta,Medium,,Rejected,-$40 waste,Low efficiency');
     expect(lines[3]).toBe('United Kingdom (London),1000,400,2.5,120,1.8,3.33,Maintain Video,YouTube,Low,,Later,Stable,Consistent');
+  });
+
+  it('allows a previously approved recommendation to be rejected', async () => {
+    render(<RecommendationHarness />);
+    const card = screen.getAllByTestId('recommendation-card')[0];
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve' }));
+    expect(await within(card).findByRole('button', { name: 'Approved' })).toBeTruthy();
+    fireEvent.click(within(card).getByRole('button', { name: 'Reject' }));
+    expect(await within(card).findByRole('button', { name: 'Rejected' })).toBeTruthy();
+    expect(screen.getByTestId('recommendation-summary').textContent).toContain('Approved: 0');
+    expect(screen.getByTestId('recommendation-summary').textContent).toContain('Rejected: 1');
   });
 
   it('keeps decisions across Back to Insights and clears them for a new analysis', () => {

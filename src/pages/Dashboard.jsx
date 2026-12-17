@@ -407,15 +407,20 @@ function validateMarketIcpResponse(payload) {
   return payload;
 }
 
+function getNumericTokens(value) {
+  const withoutListMarkers = String(value).replace(/(^|\n)\s*\d+[.)]\s+/g, '$1');
+  const normalized = withoutListMarkers.replace(/[¥$£€,％%]/g, '');
+  return normalized.match(/[-+]?(?:\d+\.?\d*|\.\d+)/g) || [];
+}
+
 function addNumericEvidence(value, allowedNumbers) {
   if (typeof value === 'number') {
     if (Number.isFinite(value)) allowedNumbers.add(String(value));
     return;
   }
   if (typeof value === 'string') {
-    const tokens = value.match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g) || [];
-    tokens.forEach((token) => {
-      const number = Number(token.replace(/[,%]/g, ''));
+    getNumericTokens(value).forEach((token) => {
+      const number = Number(token);
       if (Number.isFinite(number)) allowedNumbers.add(String(number));
     });
     return;
@@ -429,14 +434,20 @@ function addNumericEvidence(value, allowedNumbers) {
   }
 }
 
-function hasUngroundedNumbers(answer, evidence) {
+function getUngroundedNumbers(answer, evidence) {
   const allowedNumbers = new Set();
   addNumericEvidence(evidence, allowedNumbers);
-  const answerNumbers = String(answer).match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g) || [];
-  return answerNumbers.some((token) => {
-    const number = Number(token.replace(/[,%]/g, ''));
-    return !Number.isFinite(number) || !allowedNumbers.has(String(number));
-  });
+  const expectedNumbers = [...allowedNumbers].map(Number).filter(Number.isFinite);
+  return getNumericTokens(answer).reduce((mismatches, token) => {
+    const number = Number(token);
+    const isGrounded = Number.isFinite(number) && expectedNumbers.some((expected) => {
+      if (number === expected) return true;
+      if (expected === 0) return false;
+      return Math.abs(number - expected) <= Math.abs(expected) * 0.005;
+    });
+    if (!isGrounded) mismatches.push({ token, value: number });
+    return mismatches;
+  }, []);
 }
 
 function formatDateRangeLabel(range) {
@@ -486,7 +497,6 @@ export default function Dashboard({
   recommendationStatusesByScope = {},
   onRecommendationStatusChange = () => {},
   onRecommendationStatusesLoaded = NOOP,
-  onClearRecommendationStatuses = () => {},
   recommendationsChatOpen = false,
   onRecommendationsChatOpenChange = () => {},
 }) {
@@ -631,6 +641,8 @@ export default function Dashboard({
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [loadingMarketIcp, setLoadingMarketIcp] = useState(false);
+  const [recommendationError, setRecommendationError] = useState('');
+  const [recommendationRetryCount, setRecommendationRetryCount] = useState(0);
   const [loadedRecommendationScopes, setLoadedRecommendationScopes] = useState({});
   const [recommendationStatusErrors, setRecommendationStatusErrors] = useState({});
   const [recommendations, setRecommendations] = useState([]);
@@ -730,21 +742,24 @@ export default function Dashboard({
             rows: filteredCsvRows.map((row) => row.raw),
           }
         : analysis;
-      if (routeStep === 2 && hasUngroundedNumbers(answer, numericEvidence)) {
-        setChatMessages((previous) => [
-          ...previous,
-          {
-            role: 'assistant',
-            content: 'I could not verify the numbers in that response against the supplied analysis. Please retry.',
-            isError: true,
-            retryQuestion: question,
-            retryAnalysis,
-          },
-        ]);
-        return;
+      const unverifiedNumbers = routeStep === 2
+        ? getUngroundedNumbers(answer, numericEvidence)
+        : [];
+      if (unverifiedNumbers.length > 0) {
+        console.warn('Ask AMIA answer contains numbers not found in the supplied analysis.', {
+          numbers: unverifiedNumbers,
+        });
       }
 
-      setChatMessages((prev) => [...prev, { role: 'assistant', content: answer }]);
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: answer,
+          hasVerificationWarning: unverifiedNumbers.length > 0,
+          ...(unverifiedNumbers.length > 0 ? { retryQuestion: question, retryAnalysis } : {}),
+        },
+      ]);
     } catch (error) {
       console.error('Ask AI failed:', error);
       if (routeStep !== 2) setChatError('Something went wrong, please retry');
@@ -768,6 +783,19 @@ export default function Dashboard({
   const isRecommendationsStep = activeStep === 3;
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
   const recommendationsMarket = selectedMarket || analysisRaw?.market;
+  const selectedMarketKey = getMarketKey(recommendationsMarket);
+  const currentAnalysisMatchesMarket =
+    isValidAnalysis(analysisRaw) &&
+    (!analysisRaw?.market || getMarketKey(analysisRaw.market) === selectedMarketKey);
+  const savedMarketAnalysis = analysisHistory.find(
+    (entry) =>
+      getMarketKey(entry.market || entry.analysis?.market) === selectedMarketKey &&
+      isValidAnalysis(entry.analysis),
+  );
+  const selectedMarketAnalysis = currentAnalysisMatchesMarket
+    ? analysisRaw
+    : savedMarketAnalysis?.analysis || null;
+  const hasSelectedMarketAnalysis = Boolean(isValidAnalysis(selectedMarketAnalysis));
   const uploadNotice = selectedFile ? '' : datasetNotice || location.state?.notice || '';
 
   useEffect(() => {
@@ -884,18 +912,31 @@ export default function Dashboard({
   // Load recommendations and ICP from their existing backend endpoints.
   useEffect(() => {
     if (activeStep !== 3) return;
-    const insightsForRecs =
-      (isValidAnalysis(location.state?.insights) && location.state?.insights) ||
-      (isValidAnalysis(analysisRaw) && analysisRaw) ||
-      (isValidAnalysis(getStoredAnalysis()) && getStoredAnalysis());
-    if (!isValidAnalysis(insightsForRecs)) return;
-    const requestMarket = recommendationsMarket || insightsForRecs?.market;
-    if (!requestMarket) return;
+    const requestMarket =
+      recommendationsMarket || selectedMarketAnalysis?.market || analysisRaw?.market;
+    if (!requestMarket) return undefined;
+
+    const routeAnalysis = location.state?.insights;
+    const routeAnalysisMatchesMarket =
+      isValidAnalysis(routeAnalysis) &&
+      (!routeAnalysis.market || getMarketKey(routeAnalysis.market) === getMarketKey(requestMarket));
+    const insightsForRecs = routeAnalysisMatchesMarket ? routeAnalysis : selectedMarketAnalysis;
 
     let cancelled = false;
+    if (!isValidAnalysis(insightsForRecs)) {
+      setRecommendations([]);
+      setRecommendationError(`No saved analysis is available for ${requestMarket}.`);
+      setLoadingRecommendations(false);
+      setMarketIcpData(null);
+      setMarketIcpError('');
+      setLoadingMarketIcp(false);
+      return undefined;
+    }
+
     const load = () => {
       setLoadingRecommendations(true);
       setLoadingMarketIcp(true);
+      setRecommendationError('');
       setRecommendations([]);
       setMarketIcpData(null);
       setMarketIcpError('');
@@ -909,7 +950,7 @@ export default function Dashboard({
           console.error('Recommendations load error:', error);
           if (!cancelled) {
             setRecommendations([]);
-            setUploadError(error.message || 'AI is unavailable, please try again.');
+            setRecommendationError('Failed to generate recommendations');
           }
         } finally {
           if (!cancelled) setLoadingRecommendations(false);
@@ -936,7 +977,14 @@ export default function Dashboard({
     return () => {
       cancelled = true;
     };
-  }, [activeStep, analysisRaw, location.state, recommendationsMarket]);
+  }, [
+    activeStep,
+    analysisRaw,
+    location.state,
+    recommendationsMarket,
+    recommendationRetryCount,
+    selectedMarketAnalysis,
+  ]);
 
   const handleFileSelect = async (file) => {
     clearCurrentDataset();
@@ -987,7 +1035,6 @@ export default function Dashboard({
   function clearCurrentDataset(notice = '') {
     activeDatasetRequestIdRef.current += 1;
     analysisRequestInFlightRef.current = false;
-    onClearRecommendationStatuses();
     setAnalysisRaw(null);
     setInsights(null);
     setSelectedFile(null);
@@ -1003,6 +1050,7 @@ export default function Dashboard({
     setLoading(false);
     setLoadingRecommendations(false);
     setRecommendations([]);
+    setRecommendationError('');
     setMarketIcpData(null);
     setMarketIcpError('');
     setLoadedRecommendationScopes({});
@@ -1058,7 +1106,6 @@ export default function Dashboard({
       };
       console.log('Analyze result (dashboard):', analysisResult);
 
-      onClearRecommendationStatuses();
       const normalizedInsights = normalizeInsights(analysisResult);
       setAnalysisRaw(analysisResult);
       setInsights(normalizedInsights);
@@ -1068,6 +1115,7 @@ export default function Dashboard({
       setDateRangeError('');
       setExportError('');
       setRecommendations([]);
+      setRecommendationError('');
       setMarketIcpData(null);
       storeAnalysis(analysisResult); // local cache
       const historyEntry = makeHistoryEntry(analysisResult, normalizedInsights, selectedMarket);
@@ -1143,7 +1191,6 @@ export default function Dashboard({
         market: selectedMarket,
       };
       console.log('Sample insights result:', sampleResult);
-      onClearRecommendationStatuses();
       const normalizedInsights = normalizeInsights(sampleResult);
 
       setAnalysisRaw(sampleResult);
@@ -1154,6 +1201,7 @@ export default function Dashboard({
       setDateRangeError('');
       setExportError('');
       setRecommendations([]);
+      setRecommendationError('');
       setMarketIcpData(null);
       storeAnalysis(sampleResult); // local cache
       const historyEntry = makeHistoryEntry(sampleResult, normalizedInsights, selectedMarket);
@@ -1217,20 +1265,10 @@ export default function Dashboard({
 
   const displayInsights = insights || normalizeInsights({});
   const displayRecommendations = recommendations;
-  const analysisScope = getAnalysisScope(analysisRaw);
-  const selectedMarketKey = getMarketKey(selectedMarket || analysisRaw?.market);
-  const currentAnalysisMatchesMarket =
-    isValidAnalysis(analysisRaw) &&
-    (!analysisRaw?.market || getMarketKey(analysisRaw.market) === selectedMarketKey);
-  const savedMarketAnalysis = analysisHistory.find(
-    (entry) =>
-      getMarketKey(entry.market || entry.analysis?.market) === selectedMarketKey &&
-      isValidAnalysis(entry.analysis),
+  const analysisScope = selectedMarketAnalysis ? getAnalysisScope(selectedMarketAnalysis) : '';
+  const savedRecommendationHistoryEntry = analysisHistory.find(
+    (entry) => entry.id === analysisScope && entry.recommendationsSavedAt,
   );
-  const selectedMarketAnalysis = currentAnalysisMatchesMarket
-    ? analysisRaw
-    : savedMarketAnalysis?.analysis || null;
-  const hasSelectedMarketAnalysis = Boolean(isValidAnalysis(selectedMarketAnalysis));
   const selectedMarketInsights = currentAnalysisMatchesMarket
     ? displayInsights
     : savedMarketAnalysis
@@ -1607,7 +1645,6 @@ export default function Dashboard({
     const analysis = entry?.analysis;
     if (!isValidAnalysis(analysis)) return;
     const normalized = normalizeInsights(analysis);
-    onClearRecommendationStatuses();
     setAnalysisRaw(analysis);
     setInsights(normalized);
     setSelectedMarket(entry?.market || analysis?.market || null);
@@ -2217,12 +2254,20 @@ export default function Dashboard({
                                 : 'border-l-[3px] border-l-[#173F35] bg-white text-[#252925] shadow-[0_1px_3px_rgba(28,36,32,0.04)]'
                           }`}
                         >
+                          {msg.role === 'assistant' && msg.hasVerificationWarning && (
+                            <p
+                              role="status"
+                              className="mb-2 rounded-md border border-[#E8DDBF] bg-[#FBF7EC] px-2 py-1.5 text-[10px] font-medium text-[#795A2A]"
+                            >
+                              Numbers could not be fully verified
+                            </p>
+                          )}
                           {msg.role === 'assistant' && !msg.isError ? (
                             <div className="whitespace-pre-wrap">{String(msg.content)}</div>
                           ) : (
                             <div className="whitespace-pre-wrap">{msg.content}</div>
                           )}
-                          {msg.isError && msg.retryQuestion && (
+                          {(msg.isError || msg.hasVerificationWarning) && msg.retryQuestion && (
                             <button
                               type="button"
                               onClick={() => handleAskAi(msg.retryQuestion, msg.retryAnalysis, true)}
@@ -2360,8 +2405,27 @@ export default function Dashboard({
                   userId: USER_ID,
                 });
                 onRecommendationStatusChange(analysisScope, recommendationId, status);
+                const savedEntry = analysisHistory.find(
+                  (entry) => entry.id === analysisScope && entry.recommendationsSavedAt,
+                );
+                if (savedEntry) {
+                  const statuses = {
+                    ...(savedEntry.recommendationStatuses || {}),
+                    [recommendationId]: status,
+                  };
+                  setAnalysisHistory(saveHistoryEntry({
+                    ...savedEntry,
+                    recommendationStatuses: statuses,
+                    analysis: {
+                      ...savedEntry.analysis,
+                      recommendation_statuses: statuses,
+                    },
+                  }));
+                }
               }}
               recommendations={displayRecommendations}
+              recommendationError={recommendationError}
+              onRetryRecommendations={() => setRecommendationRetryCount((count) => count + 1)}
               marketIcpData={marketIcpData}
               marketIcpLoading={loadingMarketIcp}
               marketIcpError={marketIcpError}
@@ -2369,17 +2433,33 @@ export default function Dashboard({
               simulatorData={simulatorData}
               market={selectedMarket || analysisRaw?.market || ''}
               kpis={filteredKpis || displayInsights?.kpis || {}}
-              fileName={analysisRaw?.file_name || analysisRaw?.filename || selectedFile?.name || 'Uploaded data'}
+              fileName={selectedMarketAnalysis?.file_name || selectedMarketAnalysis?.filename || selectedFile?.name || 'Uploaded data'}
               title="Strategic Recommendations"
               loading={loadingRecommendations || loadingRecommendationStatuses}
+              historySaved={Boolean(savedRecommendationHistoryEntry)}
               canApplyAll={recommendations.length > 0}
               onStartOver={handleStartOver}
               error={uploadError}
               onBack={() => navigate('/results')}
               onSaveHistory={() => {
-                if (!analysisRaw) return;
-                const historyEntry = makeHistoryEntry(analysisRaw, displayInsights, selectedMarket);
+                if (!selectedMarketAnalysis) return;
+                const statuses = recommendationStatusesByScope[analysisScope] ?? {};
+                const analysisWithDecisions = {
+                  ...selectedMarketAnalysis,
+                  recommendations: displayRecommendations,
+                  recommendation_statuses: statuses,
+                };
+                const historyEntry = {
+                  ...makeHistoryEntry(
+                    analysisWithDecisions,
+                    selectedMarketInsights,
+                    selectedMarket,
+                  ),
+                  recommendationStatuses: statuses,
+                  recommendationsSavedAt: new Date().toISOString(),
+                };
                 setAnalysisHistory(saveHistoryEntry(historyEntry));
+                navigate('/history');
               }}
               chatOpen={recommendationsChatOpen}
               onChatOpenChange={onRecommendationsChatOpenChange}
@@ -2390,7 +2470,7 @@ export default function Dashboard({
               onChatInputChange={setChatInput}
               onAskAi={(question) =>
                 handleAskAi(question, {
-                  ...(analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket }),
+                  ...(selectedMarketAnalysis || { insights, kpis: filteredKpis, market: selectedMarket }),
                   recommendations: displayRecommendations,
                   recommendation_statuses: recommendationStatusesByScope[analysisScope] ?? {},
                 })

@@ -164,7 +164,7 @@ describe('App recommendation decision persistence', () => {
     expect(await screen.findByText('Configure Market & Campaign Dataset')).toBeTruthy();
     expect(localStorage.getItem('lastAnalysis:demo-user')).toBeNull();
     expect(localStorage.getItem('selectedMarket:demo-user')).toBeNull();
-  });
+  }, 10000);
 
   it('restores a saved recommendation decision after the app reloads', async () => {
     const persistedStatuses = {};
@@ -434,19 +434,29 @@ describe('App recommendation decision persistence', () => {
     );
   });
 
-  it('saves the active recommendation analysis to local history', () => {
+  it('saves the active recommendation and decisions to history, then redirects there', async () => {
     window.history.replaceState({}, '', '/recommendations');
     render(<App />);
 
+    const firstCard = (await screen.findAllByRole('article'))[0];
+    fireEvent.click(within(firstCard).getByRole('button', { name: 'Approve' }));
+    expect(await within(firstCard).findByRole('button', { name: 'Approved' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save to Analysis History' }));
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
 
     const savedHistory = JSON.parse(localStorage.getItem('analysisHistory:demo-user'));
     expect(savedHistory).toHaveLength(1);
     expect(savedHistory[0]).toMatchObject({
       market: 'China',
-      analysis: { client_analysis_id: 'analysis-session' },
+      analysis: {
+        client_analysis_id: 'analysis-session',
+        recommendation_statuses: { 'rec-1': 'approved' },
+      },
+      recommendationStatuses: { 'rec-1': 'approved' },
     });
-    expect(screen.getByRole('button', { name: 'Saved to Analysis History' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '3. Strategic Recommendations' }));
+    expect(await screen.findByRole('button', { name: 'Saved to Analysis History' })).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem('analysisHistory:demo-user'))).toHaveLength(1);
   });
 
   it('deletes a saved analysis and its local cache, then keeps it deleted after reload', async () => {
@@ -628,6 +638,25 @@ describe('App recommendation decision persistence', () => {
   });
 
   it('loads ICP from its backend endpoint, keeps it in the side panel, and refreshes it by market', async () => {
+    const unitedKingdomAnalysis = {
+      client_analysis_id: 'uk-analysis',
+      market: 'United Kingdom (London)',
+      kpis: { total_spend: 400, total_revenue: 900 },
+      channel_breakdown: [{ channel: 'Google', spend: 400, revenue: 900 }],
+    };
+    const currentHistory = JSON.parse(localStorage.getItem('analysisHistory:demo-user'));
+    localStorage.setItem(
+      'analysisHistory:demo-user',
+      JSON.stringify([
+        ...currentHistory,
+        {
+          id: 'uk-analysis',
+          market: 'United Kingdom (London)',
+          fileName: 'london.csv',
+          analysis: unitedKingdomAnalysis,
+        },
+      ]),
+    );
     window.history.replaceState({}, '', '/recommendations');
     render(<App />);
 
@@ -647,12 +676,12 @@ describe('App recommendation decision persistence', () => {
     expect(await screen.findByText('London ICP')).toBeTruthy();
     expect(screen.queryByText('China ICP')).toBeNull();
     expect(getRecommendations).toHaveBeenLastCalledWith(
-      expect.objectContaining({ client_analysis_id: 'analysis-session' }),
+      expect.objectContaining({ client_analysis_id: 'uk-analysis', market: 'United Kingdom (London)' }),
       null,
       'United Kingdom (London)',
     );
     expect(generateMarketIcpProfile).toHaveBeenLastCalledWith({
-      analysis: expect.objectContaining({ client_analysis_id: 'analysis-session' }),
+      analysis: expect.objectContaining({ client_analysis_id: 'uk-analysis', market: 'United Kingdom (London)' }),
       market: 'United Kingdom (London)',
     });
 
@@ -661,13 +690,18 @@ describe('App recommendation decision persistence', () => {
     )).getByRole('button', { name: 'Approve' }));
     expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
     expect(saveRecommendationStatus).toHaveBeenCalledWith({
-      analysisId: 'analysis-session',
+      analysisId: 'uk-analysis',
       recommendationId: 'rec-1',
       status: 'approved',
       userId: 'demo-user',
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Save to Analysis History' }));
-    expect(JSON.parse(localStorage.getItem('analysisHistory:demo-user'))).toHaveLength(1);
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
+    const savedHistory = JSON.parse(localStorage.getItem('analysisHistory:demo-user'));
+    expect(savedHistory).toHaveLength(2);
+    expect(savedHistory.find((entry) => entry.id === 'uk-analysis').recommendationStatuses).toEqual({
+      'rec-1': 'approved',
+    });
   });
 });

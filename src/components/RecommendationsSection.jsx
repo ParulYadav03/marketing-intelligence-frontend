@@ -104,6 +104,58 @@ function csvSafe(value) {
   return value;
 }
 
+function addNumericEvidence(value, allowedNumbers) {
+  if (typeof value === 'number') {
+    if (Number.isFinite(value)) allowedNumbers.add(String(value));
+    return;
+  }
+  if (typeof value === 'string') {
+    const matches = value.match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g) || [];
+    matches.forEach((match) => {
+      const number = Number(match.replace(/[,%]/g, ''));
+      if (Number.isFinite(number)) allowedNumbers.add(String(number));
+    });
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item) => addNumericEvidence(item, allowedNumbers));
+    return;
+  }
+  if (value && typeof value === 'object') {
+    Object.values(value).forEach((item) => addNumericEvidence(item, allowedNumbers));
+  }
+}
+
+function hasUngroundedNumbers(value, evidence) {
+  const allowedNumbers = new Set();
+  addNumericEvidence(evidence, allowedNumbers);
+  const normalizedValue = String(value).replace(/([+-])\$/g, '$1').replace(/\$/g, '');
+  const matches = normalizedValue.match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g) || [];
+  return matches.some((match) => {
+    const number = Number(match.replace(/[,%]/g, ''));
+    return !Number.isFinite(number) || !allowedNumbers.has(String(number));
+  });
+}
+
+function safeRecommendationText(value, evidence) {
+  if (typeof value !== 'string' || /\b(?:NaN|Infinity|undefined)\b/i.test(value)) return '';
+  return hasUngroundedNumbers(value, evidence) ? '' : value;
+}
+
+function getGroundedNumbers(kpis, channelData) {
+  const allowedNumbers = new Set();
+  addNumericEvidence([kpis, channelData], allowedNumbers);
+  channelData.forEach((channel) => {
+    const spend = getNumericValue(channel.spend);
+    const revenue = getNumericValue(channel.revenue);
+    if (spend !== null && spend > 0 && revenue !== null) {
+      allowedNumbers.add(String(((revenue - spend) / spend) * 100));
+      allowedNumbers.add(String(revenue - spend));
+    }
+  });
+  return allowedNumbers;
+}
+
 function IcpDetail({ icon: Icon, label, value }) {
   return (
     <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[#DDE7E0] bg-gradient-to-r from-[#F2F7F3] to-white px-2 py-1.5">
@@ -186,7 +238,7 @@ function BudgetSimulator({ market, simulatorData }) {
   const [budgetAdjustment, setBudgetAdjustment] = useState(0);
   const currentSpend = getNumericValue(simulatorData?.spend);
   const currentRevenue = getNumericValue(simulatorData?.revenue);
-  const hasData = currentSpend !== null && currentSpend > 0 && currentRevenue !== null && currentRevenue >= 0;
+  const hasData = currentSpend !== null && currentSpend >= 0 && currentRevenue !== null && currentRevenue >= 0;
 
   if (!simulatorData) {
     return (
@@ -207,8 +259,12 @@ function BudgetSimulator({ market, simulatorData }) {
   const multiplier = budgetAdjustment / 100;
   const projectedSpend = currentSpend * (1 + multiplier);
   const projectedRevenue = currentRevenue * (1 + multiplier * 0.8);
-  const currentRoi = getNumericValue(simulatorData?.roi) ?? ((currentRevenue - currentSpend) / currentSpend) * 100;
-  const projectedRoi = ((projectedRevenue - projectedSpend) / projectedSpend) * 100;
+  const currentRoi = currentSpend > 0
+    ? getNumericValue(simulatorData?.roi) ?? ((currentRevenue - currentSpend) / currentSpend) * 100
+    : 0;
+  const projectedRoi = projectedSpend > 0
+    ? ((projectedRevenue - projectedSpend) / projectedSpend) * 100
+    : 0;
   const adjustmentLabel = `${budgetAdjustment > 0 ? '+' : ''}${budgetAdjustment}%`;
 
   return (
@@ -289,10 +345,13 @@ export default function RecommendationsSection({
   marketIcpError = '',
   simulatorData = null,
   kpis = {},
+  historySaved: historySavedProp = false,
   title,
   loading = false,
   canApplyAll = true,
   error = '',
+  recommendationError = '',
+  onRetryRecommendations = () => {},
   statusError = '',
   statuses = {},
   onStatusChange = () => {},
@@ -314,6 +373,8 @@ export default function RecommendationsSection({
   const [statusSaveError, setStatusSaveError] = useState('');
   const [savingStatuses, setSavingStatuses] = useState({});
   const [historySaved, setHistorySaved] = useState(false);
+  const [savingHistory, setSavingHistory] = useState(false);
+  const [historySaveError, setHistorySaveError] = useState('');
   const [strategyToolOpen, setStrategyToolOpen] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 1024,
   );
@@ -351,7 +412,7 @@ export default function RecommendationsSection({
     const recId = getRecommendationId(rec, index);
     if (!recId || loading || savingStatuses[recId]) return;
     const current = normalizeStatus(statuses[recId]);
-    if (current !== 'pending') return; // keep one-time decision to avoid breaking existing apply flow
+    if (current === status) return;
     setSavingStatuses((previous) => ({ ...previous, [recId]: true }));
     setStatusSaveError('');
     try {
@@ -417,14 +478,20 @@ export default function RecommendationsSection({
         );
         const estimatedImpact = item.estimated_impact ?? item.estimatedImpact ?? item.impact ?? '';
         const reason = item.reason ?? item.why ?? item.description ?? '';
+        const revenue = getNumericValue(kpis?.revenue, kpis?.totalRevenue);
+        const spend = getNumericValue(kpis?.spend, kpis?.totalSpend);
+        const roi = getNumericValue(kpis?.roi);
+        const conversions = getNumericValue(kpis?.conversions);
+        const ctr = getNumericValue(kpis?.ctr);
+        const cpa = getNumericValue(kpis?.cpa, kpis?.costPerConversion);
         return {
           Market: csvSafe(market || ''),
-          'KPI Revenue': csvSafe(kpis?.revenue ?? ''),
-          'KPI Spend': csvSafe(kpis?.spend ?? ''),
-          'KPI ROI': csvSafe(kpis?.roi ?? ''),
-          'KPI Conversions': csvSafe(kpis?.conversions ?? ''),
-          'KPI CTR': csvSafe(kpis?.ctr ?? ''),
-          'KPI CPA': csvSafe(kpis?.cpa ?? ''),
+          'KPI Revenue': csvSafe(revenue ?? ''),
+          'KPI Spend': csvSafe(spend ?? ''),
+          'KPI ROI': csvSafe(roi ?? ''),
+          'KPI Conversions': csvSafe(conversions ?? ''),
+          'KPI CTR': csvSafe(ctr ?? ''),
+          'KPI CPA': csvSafe(cpa ?? ''),
           'Recommendation Title': csvSafe(item.title ?? item.action ?? ''),
           Channel: csvSafe(item.channel ?? channelMetrics?.channel ?? ''),
           Priority: csvSafe(item.priority ?? ''),
@@ -459,8 +526,17 @@ export default function RecommendationsSection({
     return statusCounts.rejected;
   };
   const handleSaveHistory = () => {
-    onSaveHistory?.();
-    setHistorySaved(true);
+    if (historySavedProp || historySaved || savingHistory) return;
+    setSavingHistory(true);
+    setHistorySaveError('');
+    Promise.resolve()
+      .then(() => onSaveHistory?.())
+      .then(() => setHistorySaved(true))
+      .catch((saveError) => {
+        console.error('Analysis history save failed:', saveError);
+        setHistorySaveError(saveError.message || 'Could not save this analysis to history.');
+      })
+      .finally(() => setSavingHistory(false));
   };
   const icpWho = marketIcpData?.who || {};
   const bestChannels = Array.isArray(marketIcpData?.best_channels)
@@ -486,6 +562,8 @@ export default function RecommendationsSection({
         .slice(0, 3)
         .map((action) => compactIcpText(action, 8, 'Guardrail unavailable'))
     : [];
+  const groundedNumbers = getGroundedNumbers(kpis, channelData);
+  const evidenceForText = [kpis, channelData, ...Array.from(groundedNumbers, Number)];
 
   return (
     <div className={`${chatOpen ? '' : 'fade-in '}space-y-3.5`}>
@@ -531,9 +609,22 @@ export default function RecommendationsSection({
         </div>
       )}
 
-      {(statusError || statusSaveError) && (
+      {recommendationError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/20 bg-error/5 px-4 py-2.5 text-sm text-error">
+          <span>{recommendationError}</span>
+          <button
+            type="button"
+            className="btn-secondary text-xs"
+            onClick={onRetryRecommendations}
+          >
+            Retry Generation
+          </button>
+        </div>
+      )}
+
+      {(statusError || statusSaveError || historySaveError) && (
         <div role="alert" className="rounded-lg border border-error/20 bg-error/5 px-4 py-2.5 text-sm text-error">
-          {statusSaveError || statusError}
+          {statusSaveError || statusError || historySaveError}
         </div>
       )}
 
@@ -614,9 +705,10 @@ export default function RecommendationsSection({
 
           <div className="space-y-3">
             {filtered.length === 0 ? (
+              recommendationError && activeFilter === 'All' ? null : (
               <div role="status" className="card rounded-xl border-dashed px-6 py-8 text-center">
                 <h3 className="text-sm font-semibold text-[#252925]">
-                  {activeFilter === 'All' ? 'No recommendations available' : `No ${activeFilter.toLowerCase()} recommendations`}
+                  {activeFilter === 'All' ? 'No recommendations yet' : `No ${activeFilter.toLowerCase()} recommendations`}
                 </h3>
                 <p className="mt-1 text-xs text-[#737871]">
                   {activeFilter === 'All'
@@ -628,7 +720,13 @@ export default function RecommendationsSection({
                     Show all recommendations
                   </button>
                 )}
+                {activeFilter === 'All' && (
+                  <button type="button" className="btn-secondary mt-3 text-xs" onClick={onRetryRecommendations}>
+                    Retry Generation
+                  </button>
+                )}
               </div>
+              )
             ) : filtered.map((item, filteredIndex) => {
               const originalIndex = recommendations.indexOf(item);
               const index = originalIndex >= 0 ? originalIndex : filteredIndex;
@@ -642,14 +740,29 @@ export default function RecommendationsSection({
               const channelMetrics = channelData.find(
                 (channel) => channel.channel?.toLowerCase() === item.channel?.toLowerCase(),
               );
-              const roi = getNumericValue(item.roi, channelMetrics?.roi);
-              const spend = getNumericValue(item.current_spend, item.currentSpend, item.spend, channelMetrics?.spend);
-              const conversions = getNumericValue(item.conversions, item.total_conversions, channelMetrics?.conversions);
-              const targetRoi = item.target_projected_roi ?? item.targetProjectedRoi ?? item.projected_roi ?? item.projectedRoi;
+              const spend = getNumericValue(channelMetrics?.spend);
+              const revenue = getNumericValue(channelMetrics?.revenue);
+              const roi = getNumericValue(channelMetrics?.roi) ??
+                (spend !== null && spend > 0 && revenue !== null
+                  ? ((revenue - spend) / spend) * 100
+                  : null);
+              const conversions = getNumericValue(channelMetrics?.conversions);
+              const rawTargetRoi = item.target_projected_roi ?? item.targetProjectedRoi ?? item.projected_roi ?? item.projectedRoi;
+              const targetRoiValue = getNumericValue(rawTargetRoi);
+              const targetRoi = targetRoiValue !== null &&
+                groundedNumbers.has(String(targetRoiValue))
+                ? `${targetRoiValue}%`
+                : null;
               const segment = item.audience ?? item.segment ?? item.category ?? item.audience_segment;
               const channelLabel = `${item.channel || 'Marketing'}${segment ? ` • ${segment}` : ''}`;
-              const reason = item.reason ?? item.why ?? item.description ?? item.rationale;
-              const impact = item.estimated_impact ?? item.estimatedImpact ?? item.impact;
+              const reason = safeRecommendationText(
+                item.reason ?? item.why ?? item.description ?? item.rationale,
+                evidenceForText,
+              );
+              const impact = safeRecommendationText(
+                item.estimated_impact ?? item.estimatedImpact ?? item.impact,
+                evidenceForText,
+              );
               const isReviewed = isApproved || isRejected;
 
               return (
@@ -739,7 +852,7 @@ export default function RecommendationsSection({
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'approved', index)}
-                        disabled={status !== 'pending' || loading || savingStatuses[recId]}
+                        disabled={isApproved || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isApproved
                             ? 'border-[#173F35] bg-[#173F35] text-white'
@@ -752,7 +865,7 @@ export default function RecommendationsSection({
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'rejected', index)}
-                        disabled={status !== 'pending' || loading || savingStatuses[recId]}
+                        disabled={isRejected || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isRejected
                             ? 'border-[#A94C43] bg-[#A94C43] text-white'
@@ -765,7 +878,7 @@ export default function RecommendationsSection({
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'later', index)}
-                        disabled={status !== 'pending' || loading || savingStatuses[recId]}
+                        disabled={isLater || loading || savingStatuses[recId]}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isLater
                             ? 'border-[#C9A96E] bg-[#FAF0DC] text-[#795A2A]'
@@ -950,11 +1063,14 @@ export default function RecommendationsSection({
         </div>
         <button
           type="button"
-          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#123B30] px-4 text-[12px] font-medium text-white shadow-sm transition-colors hover:bg-[#1B4D3E]"
+          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#123B30] px-4 text-[12px] font-medium text-white shadow-sm transition-colors hover:bg-[#1B4D3E] disabled:cursor-not-allowed disabled:opacity-60"
           onClick={handleSaveHistory}
+          disabled={historySavedProp || historySaved || savingHistory || loading}
         >
-          {historySaved ? 'Saved to Analysis History' : 'Save to Analysis History'}
-          <ArrowRight size={15} className="text-[#D5BE8A]" />
+          {savingHistory ? 'Saving...' : historySavedProp || historySaved ? 'Saved to Analysis History' : 'Save to Analysis History'}
+          {savingHistory
+            ? <Sparkles size={15} className="animate-spin text-[#D5BE8A]" />
+            : <ArrowRight size={15} className="text-[#D5BE8A]" />}
         </button>
       </footer>
 
