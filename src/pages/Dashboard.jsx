@@ -705,7 +705,22 @@ async function generateComparisonSynthesis(comparisonInput, { signal } = {}) {
       spend: item.spend,
       revenue: item.revenue,
       roi: item.roi,
+      conversions: item.conversions,
     }));
+  const comparisonSummary = {
+    status: deterministic.status,
+    overallWinner: deterministic.overallWinner,
+    overallWinnerReason: deterministic.overallWinnerReason,
+    metricWinners: deterministic.metricWinners,
+    entries: deterministic.entries.map((entry) => ({
+      id: entry.id,
+      market: entry.market,
+      currency: entry.currency,
+      kpis: entry.kpis,
+    })),
+    deltas: deterministic.deltas,
+    warnings: deterministic.warnings,
+  };
   const deltaTotals = deterministic.deltas
     .filter((delta) => delta.deltaValue !== null)
     .flatMap((delta) => {
@@ -717,7 +732,7 @@ async function generateComparisonSynthesis(comparisonInput, { signal } = {}) {
       return [{ kpis: { [field]: delta.deltaValue } }];
     });
   const evidence = {
-    comparison: deterministic,
+    comparison: comparisonSummary,
     campaign_breakdown: campaignBreakdown,
     channel_breakdown: channelBreakdown,
     delta_totals: deltaTotals,

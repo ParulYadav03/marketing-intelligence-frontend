@@ -85,12 +85,12 @@ describe('MarketComparison', () => {
     expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
   });
 
-  it('shows a real 500 synthesis failure with an explicit retry action', async () => {
+  it('shows a real 502 synthesis failure with an explicit retry action', async () => {
     const signals = [];
     const onGenerateSynthesis = vi.fn()
       .mockImplementationOnce((_comparison, options) => {
         signals.push(options?.signal);
-        return Promise.reject(new Error('Request failed with status code 500'));
+        return Promise.reject(new Error('Request failed with status code 502'));
       })
       .mockImplementationOnce((_comparison, options) => {
         signals.push(options?.signal);

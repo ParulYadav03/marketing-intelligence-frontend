@@ -83,6 +83,25 @@ describe('askQuestion API contract', () => {
     expect(config.signal).toBe(controller.signal);
   });
 
+  it('surfaces an HTTP 502 ask failure as a normal retryable request error', async () => {
+    post.mockRejectedValueOnce({
+      message: 'Request failed with status code 502',
+      response: {
+        status: 502,
+        data: {
+          error: 'AI service temporarily unavailable',
+          retryable: true,
+          reason: 'llm_provider_error',
+        },
+      },
+    });
+
+    await expect(askQuestion('Compare these markets', {
+      market: 'China vs Chile',
+      analysis: {},
+    })).rejects.toThrow('AI service temporarily unavailable');
+  });
+
   it('deletes a saved analysis through the backend endpoint', async () => {
     await deleteAnalysis('analysis-123', 'demo-user');
 

@@ -335,6 +335,15 @@ describe('Screen 4 - Market Comparison', () => {
     expect(context.analysis.comparison.overallWinner).toBe('china-analysis');
     expect(context.analysis.comparison.deltas.find((delta) => delta.metric === 'roi')?.vsWinner).toBe('+100%');
     expect(context.analysis.comparison.metricWinners).toMatchObject({ roi: 'china-analysis' });
+    expect(context.analysis.comparison.entries[0]).toEqual(expect.objectContaining({
+      id: 'china-analysis',
+      market: 'China',
+      kpis: expect.objectContaining({ revenue: 250, roi: 150 }),
+    }));
+    expect(context.analysis.comparison.entries[0]).not.toHaveProperty('rows');
+    expect(context.analysis).toHaveProperty('campaign_breakdown');
+    expect(context.analysis).toHaveProperty('channel_breakdown');
+    expect(context.analysis).toHaveProperty('delta_totals');
 
     askQuestion.mockImplementationOnce(async (_question, { analysis }) => ({
       answer: analysis.comparison.entries
