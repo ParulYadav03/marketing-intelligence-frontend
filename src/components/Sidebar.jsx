@@ -1,11 +1,12 @@
-﻿import { BarChart3, ChevronLeft, ChevronRight, FolderClosed, Sparkles, Upload } from 'lucide-react';
+﻿import { ArrowLeftRight, BarChart3, ChevronLeft, ChevronRight, FolderClosed, Sparkles, Upload } from 'lucide-react';
 import { brand } from '../config/brand';
 
 const MENU = [
   { id: 'upload', step: '1. Market & Dataset', icon: Upload },
   { id: 'insights', step: '2. Performance & Ask AI', icon: BarChart3 },
   { id: 'recommendations', step: '3. Strategic Recommendations', icon: Sparkles },
-  { id: 'history', step: '4. Analysis History', icon: FolderClosed },
+  { id: 'market-comparison', step: '4. Market Comparison', icon: ArrowLeftRight },
+  { id: 'history', step: '5. Analysis History', icon: FolderClosed },
 ];
 
 const MARKET_INFO = {

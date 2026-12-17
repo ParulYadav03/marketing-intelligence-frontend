@@ -64,13 +64,15 @@ function AppLayout() {
   const clearRecommendationStatuses = () => setRecommendationStatusesByScope({});
 
   const isHistoryPage = location.pathname === '/history';
-  const activeStep = location.pathname === '/recommendations' || isHistoryPage ? 3 : (location.pathname === '/results' || location.pathname === '/insights') ? 2 : 1;
-  const activeId = isHistoryPage ? 'history' : location.pathname === '/recommendations' ? 'recommendations' : (location.pathname === '/results' || location.pathname === '/insights') ? 'insights' : 'upload';
+  const isMarketComparisonPage = location.pathname === '/market-comparison';
+  const activeStep = isHistoryPage ? 5 : isMarketComparisonPage ? 4 : location.pathname === '/recommendations' ? 3 : (location.pathname === '/results' || location.pathname === '/insights') ? 2 : 1;
+  const activeId = isHistoryPage ? 'history' : isMarketComparisonPage ? 'market-comparison' : location.pathname === '/recommendations' ? 'recommendations' : (location.pathname === '/results' || location.pathname === '/insights') ? 'insights' : 'upload';
 
   const handleNavigate = (id) => {
     if (id === 'upload') navigate('/upload');
     else if (id === 'insights') navigate('/results');
     else if (id === 'recommendations') navigate('/recommendations');
+    else if (id === 'market-comparison') navigate('/market-comparison');
     else if (id === 'history') navigate('/history');
   };
 
@@ -78,6 +80,8 @@ function AppLayout() {
     if (step === 1) navigate('/upload');
     if (step === 2) navigate('/results');
     if (step === 3) navigate('/recommendations');
+    if (step === 4) navigate('/market-comparison');
+    if (step === 5) navigate('/history');
   };
 
   const dashboardForStep = (routeStep) => (
@@ -114,8 +118,6 @@ function AppLayout() {
           activeStep={activeStep}
           onStepClick={handleStepClick}
           onReopenPrevious={() => navigate('/history')}
-          recommendationsChatOpen={recommendationsChatOpen}
-          historyView={isHistoryPage}
         />
 
         <main className="min-w-0">
@@ -126,7 +128,8 @@ function AppLayout() {
             <Route path="/insights" element={dashboardForStep(2)} />
             <Route path="/results" element={dashboardForStep(2)} />
             <Route path="/recommendations" element={dashboardForStep(3)} />
-            <Route path="/history" element={dashboardForStep(4)} />
+            <Route path="/market-comparison" element={dashboardForStep(4)} />
+            <Route path="/history" element={dashboardForStep(5)} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

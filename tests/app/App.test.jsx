@@ -141,7 +141,7 @@ describe('App recommendation decision persistence', () => {
     expect(await screen.findByRole('button', { name: 'Rejected' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to Insights' }));
-    fireEvent.click(screen.getByRole('button', { name: '3. Recommendations' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Step 3 - Strategic Recommendations' }));
 
     expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Rejected' })).toBeTruthy();
@@ -301,14 +301,95 @@ describe('App recommendation decision persistence', () => {
     expect(screen.getByPlaceholderText(/Ask AMIA about this analysis/)).toBeTruthy();
   });
 
-  it('opens the dedicated Analysis History page from the top-bar action', async () => {
+  it('opens Analysis History from the top-bar action', async () => {
     window.history.replaceState({}, '', '/recommendations');
     render(<App />);
 
-    fireEvent.click(screen.getByRole('button', { name: /Reopen Previous Analysis/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen Previous Analysis' }));
 
     expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
     expect(window.location.pathname).toBe('/history');
+  });
+
+  it('opens the dedicated market comparison route and highlights sidebar step four', async () => {
+    window.history.replaceState({}, '', '/market-comparison');
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Cross-Market Performance Comparison' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '4. Market Comparison' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: '5. Analysis History' })).toBeTruthy();
+    const topNavigation = screen.getByRole('navigation', { name: 'Current and next steps' });
+    expect(within(topNavigation).getByRole('button', { name: 'Step 4 - Market Comparison' }).getAttribute('aria-current')).toBe('step');
+    expect(within(topNavigation).getByRole('button', { name: 'Step 5 - Analysis History' })).toBeTruthy();
+    expect(topNavigation.textContent).not.toContain('Step 1');
+    expect(topNavigation.textContent).not.toContain('Step 2');
+    expect(topNavigation.textContent).not.toContain('Step 3');
+  });
+
+  it('opens AMIA from market comparison without leaving the comparison screen', async () => {
+    const savedAnalysis = {
+      client_analysis_id: 'comparison-analysis',
+      market: 'China',
+      kpis: { total_spend: 100, total_revenue: 200, roi: 100 },
+      channel_breakdown: [{ channel: 'Google', spend: 100, revenue: 200 }],
+      recommendations: [],
+    };
+    localStorage.setItem('analysisHistory:demo-user', JSON.stringify([{
+      id: 'comparison-analysis',
+      market: 'China',
+      fileName: 'china.csv',
+      createdAt: '2026-12-16T10:00:00Z',
+      analysis: savedAnalysis,
+    }]));
+    window.history.replaceState({}, '', '/market-comparison');
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
+
+    expect(await screen.findByRole('heading', { name: 'Cross-Market Performance Comparison' })).toBeTruthy();
+    expect(await screen.findByPlaceholderText(/Ask AMIA about these recommendations/)).toBeTruthy();
+    expect(window.location.pathname).toBe('/market-comparison');
+  });
+
+  it('uses the selected saved comparison analysis for AMIA questions in place', async () => {
+    const savedAnalysis = {
+      client_analysis_id: 'comparison-analysis',
+      market: 'China',
+      kpis: { total_spend: 100, total_revenue: 200, roi: 100 },
+      channel_breakdown: [{ channel: 'Google', spend: 100, revenue: 200 }],
+      recommendations: [],
+    };
+    localStorage.setItem('analysisHistory:demo-user', JSON.stringify([{
+      id: 'comparison-analysis',
+      market: 'China',
+      fileName: 'china.csv',
+      createdAt: '2026-12-16T10:00:00Z',
+      analysis: savedAnalysis,
+    }]));
+    window.history.replaceState({}, '', '/market-comparison');
+    askQuestion.mockResolvedValueOnce({
+      answer: 'Google returned twice the spend.',
+      evidence: 'Revenue was $200 from $100 in spend.',
+    });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
+    fireEvent.change(await screen.findByPlaceholderText(/Ask AMIA about these recommendations/), {
+      target: { value: 'How did Google perform?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+
+    expect(await screen.findByText(/Revenue was \$200 from \$100 in spend/)).toBeTruthy();
+    expect(askQuestion).toHaveBeenCalledWith(
+      'How did Google perform?',
+      expect.objectContaining({
+        market: 'China',
+        analysis: expect.objectContaining({
+          client_analysis_id: 'comparison-analysis',
+        }),
+      }),
+    );
+    expect(window.location.pathname).toBe('/market-comparison');
   });
 
   it('asks the existing AI endpoint with recommendation context from the review screen', async () => {
@@ -320,7 +401,7 @@ describe('App recommendation decision persistence', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
-    expect(screen.getByRole('button', { name: 'Ask AMIA (Chat Open)' })).toBeTruthy();
+    expect(screen.getByPlaceholderText(/Ask AMIA about these recommendations/)).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about these recommendations/), {
       target: { value: 'Why should we scale Search?' },
     });

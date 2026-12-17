@@ -6,6 +6,7 @@
   Briefcase,
   Calculator,
   Check,
+  CheckCircle2,
   Compass,
   Clock3,
   CircleDollarSign,
@@ -15,7 +16,6 @@
   Mail,
   Megaphone,
   Search,
-  Send,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -27,6 +27,7 @@
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toCsvString } from '../utils/csvExport';
+import AmiaChatPanel from './AmiaChatPanel';
 
 const statusFilters = ['All', 'Pending', 'Approved', 'Rejected'];
 
@@ -502,16 +503,6 @@ export default function RecommendationsSection({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-          {!strategyToolOpen && (
-            <button
-              type="button"
-              onClick={() => setStrategyToolOpen(true)}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[12px] font-medium text-[#30332F] shadow-[0_1px_2px_rgba(28,36,32,0.04)] transition-colors hover:bg-[#F8F7F4]"
-            >
-              <SlidersHorizontal size={14} className="text-[#9A7B3F]" />
-              Strategy Tool (Show)
-            </button>
-          )}
           {!chatOpen && (
             <button
               type="button"
@@ -565,35 +556,9 @@ export default function RecommendationsSection({
             role="status"
             aria-label="Recommendation status summary"
             data-testid="recommendation-summary"
-            className="card flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2"
+            className="card flex flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-2xl border border-[#E6E4DF] bg-white px-4 py-3 shadow-[0_2px_8px_rgba(28,36,32,0.06)]"
           >
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
-              <span className="text-[12px] font-semibold text-[#252925]">Decision Summary:</span>
-              <span className="text-[12px] font-semibold text-[#252925]">{recommendations.length} Total Actions</span>
-              <span className="rounded-full bg-[#E6F0E9] px-2 py-1 text-[10px] font-medium text-[#315D4A]">
-                ✓ {statusCounts.approved} Approved
-              </span>
-              <span className="rounded-full bg-[#FAF0DC] px-2 py-1 text-[10px] font-medium text-[#795A2A]">
-                ◷ {pendingReviewCount} Pending Review
-              </span>
-              <span className="rounded-full bg-[#F9E6E3] px-2 py-1 text-[10px] font-medium text-[#8F3E35]">
-                × {statusCounts.rejected} Rejected
-              </span>
-              <button
-                type="button"
-                onClick={handleApproveAll}
-                disabled={loading || !canApplyAll || !hasPendingRecommendations}
-                className="rounded-md px-2 py-1 text-[10px] font-medium text-[#315D4A] transition-colors hover:bg-[#F0F5F1] disabled:opacity-50"
-              >
-                {allRecommendationsReviewed ? 'All Reviewed' : 'Approve All'}
-              </button>
-              <span className="sr-only">Total: {recommendations.length}</span>
-              <span className="sr-only">Approved: {statusCounts.approved}</span>
-              <span className="sr-only">Rejected: {statusCounts.rejected}</span>
-              <span className="sr-only">Later: {statusCounts.later}</span>
-              <span className="sr-only">Pending: {statusCounts.pending}</span>
-            </div>
-            <div className="flex shrink-0 items-center rounded-lg bg-[#F3F2EF] p-0.5">
+            <div aria-label="Filter recommendations by status" className="flex shrink-0 items-center rounded-xl bg-[#F3F2EF] p-1">
               {statusFilters.map((filter) => {
                 const isActive = activeFilter === filter;
                 return (
@@ -602,16 +567,48 @@ export default function RecommendationsSection({
                     type="button"
                     aria-pressed={isActive}
                     onClick={() => setActiveFilter(filter)}
-                    className={`rounded-md px-2.5 py-1.5 text-[10px] font-medium transition-colors ${
+                    className={`shrink-0 rounded-lg px-3 py-2 text-[12px] font-medium transition-colors ${
                       isActive
                         ? 'bg-[#17201C] text-white shadow-sm'
-                        : 'text-[#555A54] hover:bg-white/70'
+                        : 'text-[#62645F] hover:bg-white/70'
                     }`}
                   >
                     {filter} ({getFilterCount(filter)})
                   </button>
                 );
               })}
+            </div>
+            <span className="sr-only">Decision Summary: {recommendations.length} Total Actions</span>
+            <span className="sr-only">Total: {recommendations.length}</span>
+            <span className="sr-only">Approved: {statusCounts.approved}</span>
+            <span className="sr-only">Rejected: {statusCounts.rejected}</span>
+            <span className="sr-only">Later: {statusCounts.later}</span>
+            <span className="sr-only">Pending: {statusCounts.pending}</span>
+            <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-2 whitespace-nowrap">
+              <button
+                type="button"
+                onClick={handleApproveAll}
+                disabled={loading || !canApplyAll || !hasPendingRecommendations}
+                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium text-[#17382E] transition-colors hover:bg-[#F3F7F4] disabled:opacity-50"
+              >
+                <CheckCircle2 size={19} strokeWidth={2} />
+                {allRecommendationsReviewed ? 'All Reviewed' : 'Approve All'}
+              </button>
+              {!strategyToolOpen && (
+                <>
+                  <span aria-hidden="true" className="h-8 w-px shrink-0 bg-[#DEDCD6]" />
+                  <button
+                    type="button"
+                    aria-controls="strategy-tool-panel"
+                    aria-expanded={false}
+                    onClick={() => setStrategyToolOpen(true)}
+                    className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#D7C8A6] bg-white px-3 text-[12px] font-medium text-[#30332F] shadow-[0_1px_2px_rgba(28,36,32,0.04)] transition-colors hover:bg-[#FAF8F2]"
+                  >
+                    <SlidersHorizontal size={14} className="text-[#9A7B3F]" />
+                    Strategy Tool
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -704,30 +701,30 @@ export default function RecommendationsSection({
                       <h2 className={`text-[14px] font-semibold leading-[1.35] ${isRejected ? 'text-[#666A64]' : 'text-[#1C1C1C]'}`}>
                         {item.title ?? item.action ?? 'Marketing recommendation'}
                       </h2>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      <div data-testid="recommendation-metric-chips" className="mt-1.5 flex min-w-0 flex-nowrap gap-1.5 overflow-hidden">
                         {roi !== null && (
-                          <span className="rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1 text-[10px] text-[#30342F]">
-                            ROI: <strong>{roi.toFixed(2)}%</strong>
+                          <span title={`ROI: ${roi.toFixed(2)}%`} className="min-w-0 flex-1 truncate rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1.5 text-[12px] text-[#30342F]">
+                            <span className="truncate">ROI: <strong>{roi.toFixed(2)}%</strong></span>
                           </span>
                         )}
                         {spend !== null && (
-                          <span className="rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1 text-[10px] text-[#30342F]">
-                            Spend: <strong>{formatCurrency(spend)}</strong>
+                          <span title={`Spend: ${formatCurrency(spend)}`} className="min-w-0 flex-1 truncate rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1.5 text-[12px] text-[#30342F]">
+                            <span className="truncate">Spend: <strong>{formatCurrency(spend)}</strong></span>
                           </span>
                         )}
                         {conversions !== null && (
-                          <span className="rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1 text-[10px] text-[#30342F]">
-                            Conversions: <strong>{conversions.toLocaleString('en-US')} units</strong>
+                          <span title={`Conversions: ${conversions.toLocaleString('en-US')} units`} className="min-w-0 flex-1 truncate rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1.5 text-[12px] text-[#30342F]">
+                            <span className="truncate">Conversions: <strong>{conversions.toLocaleString('en-US')} units</strong></span>
                           </span>
                         )}
                         {targetRoi !== undefined && targetRoi !== null && (
-                          <span className="rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1 text-[10px] text-[#30342F]">
-                            Target Projected ROI: <strong>{targetRoi}</strong>
+                          <span title={`Target Projected ROI: ${targetRoi}`} className="min-w-0 flex-1 truncate rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1.5 text-[12px] text-[#30342F]">
+                            <span className="truncate">Target Projected ROI: <strong>{targetRoi}</strong></span>
                           </span>
                         )}
                         {impact && !targetRoi && (
-                          <span className="rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1 text-[10px] text-[#30342F]">
-                            Impact: <strong>{impact}</strong>
+                          <span title={`Impact: ${impact}`} className="min-w-0 flex-1 truncate rounded-md border border-[#E7E4DE] bg-[#F8F7F4] px-2 py-1.5 text-[12px] text-[#30342F]">
+                            <span className="truncate">Impact: <strong>{impact}</strong></span>
                           </span>
                         )}
                       </div>
@@ -791,6 +788,7 @@ export default function RecommendationsSection({
 
         {strategyToolOpen && (
           <aside
+            id="strategy-tool-panel"
             aria-label={`Market strategy and budget for ${market}`}
             className="card min-w-0 rounded-xl border border-[#E5E0D4] bg-[#FCFBF8] p-3.5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto"
           >
@@ -961,120 +959,16 @@ export default function RecommendationsSection({
       </footer>
 
       {chatOpen && (
-        <section
-          role="complementary"
-          aria-label={`Ask AMIA about ${market} recommendations`}
-          className="card fixed inset-x-3 top-16 bottom-3 z-30 flex min-w-0 flex-col overflow-hidden rounded-xl sm:inset-x-auto sm:right-6 sm:top-[100px] sm:bottom-[72px] sm:w-[392px] sm:max-w-[calc(100vw-24px)]"
-        >
-          <header className="border-b border-[#E9E6E0] bg-white px-3.5 py-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <Sparkles size={22} className="mt-0.5 shrink-0 text-[#B9975B]" />
-                <div className="min-w-0">
-                  <h2 className="text-[20px] font-medium leading-6 text-[#1C1C1C]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>
-                    Ask AMIA
-                  </h2>
-                  <p className="mt-0.5 truncate text-[10px] text-[#666A64]">
-                    Interactive Marketing Intelligence ({market} Market)
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="Close AMIA chat"
-                onClick={() => onChatOpenChange(false)}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#555A54] hover:bg-[#F5F3EF]"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
-              <span className="rounded-full border border-[#E9DFC8] bg-[#FBF7EC] px-2 py-1 text-[9px] font-medium text-[#795A2A]">
-                ● Evidence Grounded
-              </span>
-              <span className="rounded-full border border-[#E9DFC8] bg-[#FBF7EC] px-2 py-1 text-[9px] font-medium text-[#795A2A]">
-                ✧ Gemini 3.5 Flash Lite
-              </span>
-            </div>
-          </header>
-
-          <div
-            role="log"
-            aria-live="polite"
-            className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#FDFCFA] px-3.5 py-3"
-          >
-            {chatMessages.length === 0 && !chatLoading && (
-              <p className="rounded-lg border border-dashed border-[#E5E1D9] bg-white px-3 py-3 text-[11px] leading-5 text-[#686D67]">
-                Ask about these recommendations, the campaign metrics behind them, or compare channel performance.
-              </p>
-            )}
-            {chatMessages.map((message, index) => (
-              <div
-                key={`${message.role}-${index}`}
-                className={`max-w-[96%] rounded-lg px-3 py-2.5 text-[11px] leading-[1.55] ${
-                  message.role === 'user'
-                    ? 'ml-auto bg-[#F3F0E7] text-[#282B27]'
-                    : message.isError
-                      ? 'border border-error/20 bg-error/5 text-error'
-                      : 'bg-[#EFF5F0] text-[#252925]'
-                }`}
-              >
-                <p className="whitespace-pre-wrap">{String(message.content)}</p>
-              </div>
-            ))}
-            {chatLoading && (
-              <p role="status" className="rounded-lg bg-[#EFF5F0] px-3 py-2.5 text-[11px] text-[#686D67]">
-                AMIA is thinking…
-              </p>
-            )}
-            {chatError && !chatLoading && <p role="alert" className="text-[11px] text-error">{chatError}</p>}
-          </div>
-
-          <div className="border-t border-[#E9E6E0] bg-white px-3 py-2.5">
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {[
-                'Draft email campaign brief',
-                'Compare Xiaohongshu vs Meta ROI',
-              ].map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  onClick={() => onAskAi(prompt)}
-                  disabled={chatLoading}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#E4E0D7] bg-white px-2 py-1 text-[9px] text-[#343832] hover:bg-[#F8F7F4] disabled:opacity-60"
-                >
-                  <Sparkles size={10} className="text-[#B9975B]" />
-                  {prompt}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white p-1.5">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(event) => onChatInputChange(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    onAskAi();
-                  }
-                }}
-                placeholder="Ask AMIA about these recommendations..."
-                className="h-8 min-w-0 flex-1 border-0 bg-transparent px-1 text-[11px] text-[#30332F] outline-none focus:ring-0"
-                disabled={chatLoading}
-              />
-              <button
-                type="button"
-                onClick={() => onAskAi()}
-                disabled={chatLoading || !chatInput.trim()}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-[#4D826C] px-2.5 text-[10px] font-medium text-white hover:bg-[#3F715C] disabled:cursor-not-allowed disabled:opacity-55"
-              >
-                {chatLoading ? 'Thinking…' : 'Send Message'}
-                <Send size={12} />
-              </button>
-            </div>
-          </div>
-        </section>
+        <AmiaChatPanel
+          market={market}
+          chatMessages={chatMessages}
+          chatInput={chatInput}
+          chatLoading={chatLoading}
+          chatError={chatError}
+          onChatInputChange={onChatInputChange}
+          onAskAi={onAskAi}
+          onClose={() => onChatOpenChange(false)}
+        />
       )}
     </div>
   );

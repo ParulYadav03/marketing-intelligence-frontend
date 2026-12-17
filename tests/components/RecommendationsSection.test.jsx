@@ -224,13 +224,19 @@ describe('RecommendationsSection', () => {
     render(<RecommendationHarness />);
 
     const layout = screen.getByTestId('recommendation-layout');
+    expect(screen.getByTestId('recommendation-summary').className).toContain('flex-nowrap');
+    expect(screen.queryByRole('button', { name: 'Strategy Tool' })).toBeNull();
     expect(layout.className).toContain('lg:grid-cols-[minmax(0,1fr)_352px]');
     fireEvent.click(screen.getByRole('button', { name: 'Close strategy tool' }));
 
     expect(screen.queryByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeNull();
     expect(layout.className).toContain('grid-cols-1');
-    fireEvent.click(screen.getByRole('button', { name: 'Strategy Tool (Show)' }));
+    const strategyToolButton = screen.getByRole('button', { name: 'Strategy Tool' });
+    expect(screen.getAllByRole('button', { name: 'Strategy Tool' })).toHaveLength(1);
+    expect(strategyToolButton.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(strategyToolButton);
     expect(screen.getByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Strategy Tool' })).toBeNull();
   });
 
   it('defaults closed on mobile and reopens by default after a desktop remount', () => {
@@ -239,7 +245,7 @@ describe('RecommendationsSection', () => {
     const { unmount } = render(<RecommendationHarness />);
 
     expect(screen.queryByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Strategy Tool (Show)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Strategy Tool' })).toBeTruthy();
     unmount();
 
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
@@ -252,6 +258,27 @@ describe('RecommendationsSection', () => {
     expect(screen.getByRole('complementary', { name: 'Market strategy and budget for United Kingdom (London)' })).toBeTruthy();
     refreshed.unmount();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  });
+
+  it('keeps recommendation metric chips on a single row', () => {
+    render(
+      <RecommendationHarness
+        recommendationsData={recommendations.slice(0, 2).map((recommendation) => ({
+          ...recommendation,
+          conversions: 11,
+        }))}
+        channelData={[
+          { channel: 'Google', roi: -20.58 },
+          { channel: 'Meta', roi: 12.4 },
+        ]}
+      />,
+    );
+
+    screen.getAllByTestId('recommendation-card').slice(0, 2).forEach((card) => {
+      const metricChips = within(card).getByTestId('recommendation-metric-chips');
+      expect(metricChips.className).toContain('flex-nowrap');
+      expect(metricChips.querySelectorAll(':scope > span')).toHaveLength(4);
+    });
   });
 
   it('calculates projected spend, diminishing-return revenue, ROI, and guardrails', () => {

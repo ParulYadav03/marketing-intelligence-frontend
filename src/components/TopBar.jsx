@@ -1,89 +1,64 @@
-﻿import { BarChart3, Check, Clock3, Sparkles, Upload } from 'lucide-react';
+import { ArrowRight, Clock3 } from 'lucide-react';
 
 const STEPS = [
-  { id: 1, label: 'Upload', icon: Upload },
-  { id: 2, label: 'Insights', icon: BarChart3 },
-  { id: 3, label: 'Recommendations', icon: Sparkles },
+  { id: 1, label: 'Market & Dataset Setup', compactLabel: 'Market & Dataset' },
+  { id: 2, label: 'Performance & Ask AI', compactLabel: 'Performance' },
+  { id: 3, label: 'Strategic Recommendations', compactLabel: 'Recommendations' },
+  { id: 4, label: 'Market Comparison', compactLabel: 'Comparison' },
+  { id: 5, label: 'Analysis History', compactLabel: 'History' },
 ];
 
-export default function TopBar({
-  activeStep = 1,
-  onStepClick,
-  onReopenPrevious,
-  recommendationsChatOpen = false,
-  historyView = false,
-}) {
-  const stepName = activeStep === 1
-    ? 'Market & Dataset Setup'
-    : activeStep === 2
-      ? 'Performance & Ask AI'
-      : 'Strategic Recommendations';
-  const focusStep = !historyView && (activeStep === 2 || activeStep === 3);
+export default function TopBar({ activeStep = 1, onStepClick, onReopenPrevious }) {
+  const currentStep = STEPS.find((step) => step.id === activeStep) || STEPS[0];
+  const nextStep = STEPS.find((step) => step.id > currentStep.id);
+
+  const renderStepLabel = (step) => (
+    <>
+      <span className="hidden sm:inline">{`Step ${step.id} - ${step.label}`}</span>
+      <span className="sm:hidden">{`Step ${step.id} - ${step.compactLabel}`}</span>
+    </>
+  );
+
   return (
     <header className="sticky top-0 z-20 border-b border-[#E8E5DF] bg-[#FAF9F6]/95 backdrop-blur-sm">
-      <div className="flex min-h-[64px] items-center justify-between gap-4 px-5 py-2">
-        <div className="min-w-0">
-          <p className="text-[12px] text-[#8A8F96]">
-            {historyView ? (
-              <span className="font-semibold text-[#1C1C1C]">Dashboard</span>
-            ) : (
-              <>
-                <span>Dashboard</span>
-                <span className="mx-2 text-[#C9C7C2]">/</span>
-                <span className="font-semibold text-[#1C1C1C]">{`Step ${activeStep}: ${stepName}`}</span>
-              </>
-            )}
-          </p>
-        </div>
-
-        <div className="hidden md:flex items-center gap-2.5">
-          {STEPS.map((step, idx) => {
-            const Icon = step.icon;
-            const active = !historyView && activeStep === step.id;
-            const done = historyView || activeStep > step.id;
-            return (
-              <div key={step.id} className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onStepClick?.(step.id)}
-                  className={`flex items-center gap-1.5 text-[12px] ${
-                    focusStep
-                      ? `rounded-full px-2.5 py-1.5 ${active ? 'bg-[#E4EEE8] font-medium text-[#1C1C1C]' : done ? 'text-[#1E3A2F]' : 'text-[#6B7280]'}`
-                      : active
-                        ? 'font-medium text-[#1C1C1C]'
-                        : done
-                          ? 'text-[#1E3A2F]'
-                          : 'text-[#6B7280]'
-                  }`}
-                >
-                  {(focusStep || historyView) && done ? (
-                    <Check size={16} className="text-[#1E3A2F]" />
-                  ) : (
-                    <Icon size={16} className={active || done ? 'text-[#1E3A2F]' : 'text-[#8A8F96]'} />
-                  )}
-                  <span>
-                    {step.id === 3 && recommendationsChatOpen
-                      ? 'Ask AMIA (Chat Open)'
-                      : `${step.id}. ${step.label}`}
-                  </span>
-                </button>
-                {idx < STEPS.length - 1 && <div className={`h-px w-7 ${done ? 'bg-[#1E3A2F]/40' : 'bg-[#DAD7D1]'}`} />}
-              </div>
-            );
-          })}
-        </div>
-
-        {!historyView && (
+      <div className="flex min-h-[56px] items-center gap-2.5 px-4 py-2 sm:gap-4 sm:px-5">
+        <span className="shrink-0 text-[11px] font-medium text-[#686D67] sm:text-[12px]">
+          Dashboard
+        </span>
+        <nav aria-label="Current and next steps" className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
           <button
             type="button"
-            onClick={onReopenPrevious}
-            className="inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[11px] font-medium text-[#3A3A3A] shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:bg-[#FAF9F6]"
+            aria-label={`Step ${currentStep.id} - ${currentStep.label}`}
+            aria-current="step"
+            onClick={() => onStepClick?.(currentStep.id)}
+            className="min-w-0 truncate rounded-lg bg-[#E4EEE8] px-2 py-1.5 text-[10px] font-semibold text-[#1C1C1C] sm:px-3 sm:text-[12px]"
           >
-            <Clock3 size={14} className="text-[#6B7280]" />
-            <span className="hidden sm:inline">Reopen Previous Analysis</span>
-            <span className="sm:hidden">History</span>
+            {renderStepLabel(currentStep)}
           </button>
-        )}
+          {nextStep && (
+            <>
+              <ArrowRight size={13} aria-hidden="true" className="shrink-0 text-[#9A9D96]" />
+              <button
+                type="button"
+                aria-label={`Step ${nextStep.id} - ${nextStep.label}`}
+                onClick={() => onStepClick?.(nextStep.id)}
+                className="min-w-0 truncate rounded-lg px-1.5 py-1.5 text-[10px] font-medium text-[#777B75] transition-colors hover:bg-white hover:text-[#30342F] sm:px-2 sm:text-[12px]"
+              >
+                {renderStepLabel(nextStep)}
+              </button>
+            </>
+          )}
+        </nav>
+        <button
+          type="button"
+          aria-label="Reopen Previous Analysis"
+          onClick={onReopenPrevious}
+          className="ml-auto inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[11px] font-medium text-[#3A3A3A] shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:bg-[#FAF9F6]"
+        >
+          <Clock3 size={14} className="text-[#6B7280]" />
+          <span className="hidden sm:inline">Reopen Previous Analysis</span>
+          <span className="sm:hidden">History</span>
+        </button>
       </div>
     </header>
   );

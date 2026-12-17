@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
 import KpiCards from '../components/KpiCards';
+import MarketComparison from '../components/MarketComparison';
 import RecommendationsSection from '../components/RecommendationsSection';
 import { MARKET_INFO, MarketFlag } from '../components/Sidebar';
 import StepIndicator from '../components/StepIndicator';
@@ -418,9 +419,9 @@ export default function Dashboard({
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatOpen, setChatOpen] = useState(true);
+  const [comparisonChatAnalysis, setComparisonChatAnalysis] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyRef = useRef(null);
-  const historyComparisonRef = useRef(null);
   const askAiRef = useRef(null);
   const [analysisHistory, setAnalysisHistory] = useState(() => getStoredHistory());
   const [compareIds, setCompareIds] = useState([]);
@@ -560,7 +561,8 @@ export default function Dashboard({
         )
         .slice(-6)
         .map(({ role, content }) => ({ role, content }));
-      const currentMarket = getMarketKey(selectedMarket || analysis?.market);
+      const activeMarket = analysisOverride?.market || selectedMarket || analysis?.market;
+      const currentMarket = getMarketKey(activeMarket);
       const previousMarketEntry = analysisHistory.find((entry) => {
         const previousMarket = getMarketKey(entry.market || entry.analysis?.market);
         return (
@@ -578,7 +580,7 @@ export default function Dashboard({
         : undefined;
 
       const response = await askQuestion(question, {
-        market: selectedMarket,
+        market: activeMarket,
         analysis,
         history,
         compare_data,
@@ -633,7 +635,7 @@ export default function Dashboard({
   // Restore analysis on /results or /recommendations if missing (refresh/direct link).
   // Guard: only show results/recommendations when a VALID analysis exists.
   useEffect(() => {
-    if (activeStep === 1 || activeStep === 4) return;
+    if (activeStep === 1 || activeStep === 4 || activeStep === 5) return;
     if (isValidAnalysis(analysisRaw) && insights) return;
 
     let cancelled = false;
@@ -1352,7 +1354,7 @@ export default function Dashboard({
     }
   };
 
-  const handleReopenAnalysis = (entry) => {
+  const handleReopenAnalysis = (entry, destination = '/results') => {
     const analysis = entry?.analysis;
     if (!isValidAnalysis(analysis)) return;
     const normalized = normalizeInsights(analysis);
@@ -1370,7 +1372,12 @@ export default function Dashboard({
     setChatError('');
     storeAnalysis(analysis);
     setHistoryOpen(false);
-    navigate('/results');
+    navigate(destination);
+  };
+
+  const handleAnalyzeMarket = (market) => {
+    setSelectedMarket(market);
+    navigate('/upload');
   };
 
   const handleDeleteAnalysis = async () => {
@@ -1455,9 +1462,14 @@ export default function Dashboard({
   const toggleCompare = (id) => {
     setCompareIds((prev) => {
       if (prev.includes(id)) return prev.filter((x) => x !== id);
-      if (prev.length < 2) return [...prev, id];
-      return [prev[1], id];
+      if (prev.length >= 4) return prev;
+      return [...prev, id];
     });
+  };
+
+  const compareSelectedAnalyses = () => {
+    if (compareIds.length < 2) return;
+    navigate('/market-comparison', { state: { historyComparisonIds: compareIds } });
   };
 
   const compareItems = compareIds
@@ -1494,6 +1506,16 @@ export default function Dashboard({
     const topChannelData = normalized?.channelData.find((channel) => channel.channel === topChannel);
     return { market, entry, normalized, topChannel, topChannelRoi: topChannelData?.roi };
   });
+  const comparisonAnalyses = sortedHistory.map((entry) => ({
+    ...entry,
+    market: getMarketKey(entry.market || entry.analysis?.market),
+    normalized: normalizeInsights(entry.analysis),
+  }));
+  const historyComparisonAnalyses = Array.isArray(location.state?.historyComparisonIds)
+    ? location.state.historyComparisonIds
+        .map((id) => comparisonAnalyses.find((entry) => String(entry.id) === String(id)))
+        .filter(Boolean)
+    : null;
   const currentAnalysisScope = getAnalysisScope(analysisRaw);
 
   const getDecisionCounts = (entry) => {
@@ -1539,7 +1561,7 @@ export default function Dashboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidebarAction?.nonce]);
   return (
-    <main className={`mx-auto flex w-full max-w-[1320px] flex-col gap-4 px-1.5 ${activeStep === 4 ? 'pt-9 pr-[36px] pb-1' : 'py-10 pr-[21px]'}`}>
+    <main className={`mx-auto flex w-full max-w-[1320px] flex-col gap-4 px-1.5 ${activeStep === 4 || activeStep === 5 ? 'pt-5 pr-[21px] pb-1' : 'py-10 pr-[21px]'}`}>
       {activeStep === 1 && (
         <>
           <div className="fade-in ml-[30px]">
@@ -1641,7 +1663,7 @@ export default function Dashboard({
                         <td className="px-2 py-3">
                           <div className="flex flex-wrap gap-2">
                             <button type="button" onClick={() => handleReopenAnalysis(item)} className="rounded-lg border border-[#CFE0D6] bg-[#F3F8F5] px-2.5 py-1.5 text-xs font-semibold text-[#1E3A2F] hover:bg-[#EAF2EC]">Reopen</button>
-                            <button type="button" onClick={() => toggleCompare(item.id)} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'}`}>{selectedForCompare ? 'Selected' : 'Compare'}</button>
+                            <button type="button" onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= 4} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>{selectedForCompare ? 'Selected' : 'Compare'}</button>
                             <button
                               type="button"
                               aria-label={isDeleting ? `Deleting analysis ${item.fileName || 'Uploaded data'}` : `Delete analysis ${item.fileName || 'Uploaded data'}`}
@@ -2000,6 +2022,35 @@ export default function Dashboard({
       )}
 
       {activeStep === 4 && (
+        <MarketComparison
+          analyses={comparisonAnalyses}
+          initialAnalyses={historyComparisonAnalyses}
+          onReopenAnalysis={handleReopenAnalysis}
+          onAnalyzeMarket={handleAnalyzeMarket}
+          onBack={() => navigate(historyComparisonAnalyses?.length >= 2 ? '/history' : '/recommendations')}
+          backLabel={historyComparisonAnalyses?.length >= 2 ? 'Back to Analysis History' : 'Back to Recommendations'}
+          onHistory={() => navigate('/history')}
+          onAskAmia={(entry) => {
+            if (!entry) return;
+            setComparisonChatAnalysis(entry);
+            setChatInput('');
+            setChatMessages([]);
+            setChatError('');
+            onRecommendationsChatOpenChange(true);
+          }}
+          chatOpen={recommendationsChatOpen}
+          chatMarket={comparisonChatAnalysis?.market || ''}
+          chatMessages={chatMessages}
+          chatInput={chatInput}
+          chatLoading={chatLoading}
+          chatError={chatError}
+          onChatOpenChange={onRecommendationsChatOpenChange}
+          onChatInputChange={setChatInput}
+          onAskAi={() => handleAskAi(undefined, comparisonChatAnalysis?.analysis)}
+        />
+      )}
+
+      {activeStep === 5 && (
         <div className="fade-in ml-[30px] pb-2" aria-label="Analysis history">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -2165,7 +2216,7 @@ export default function Dashboard({
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 xl:justify-end">
-                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'}`}>
+                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= 4} className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>
                             {selectedForCompare ? 'Selected' : 'Compare'}
                           </button>
                           <button type="button" onClick={() => exportHistoryCsv([item])} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[10px] font-semibold text-[#3A3A3A] hover:bg-[#FAF9F6]">
@@ -2195,50 +2246,20 @@ export default function Dashboard({
             )}
           </section>
 
-          {compareItems.length === 2 && (
-            <section ref={historyComparisonRef} id="history-comparison" aria-labelledby="history-comparison-title" className="mt-5 rounded-xl border border-[#DDE5DE] bg-white p-4 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-[10px] font-semibold tracking-[0.14em] text-[#B9975B]">SIDE-BY-SIDE REVIEW</p>
-                  <h2 id="history-comparison-title" className="mt-1 text-[18px] font-medium text-[#222720]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>Analysis comparison</h2>
-                  <p className="mt-1 text-[11px] text-[#777B75]">
-                    A: {compareItems[0].fileName} ({getMarketKey(compareItems[0].market)}) · B: {compareItems[1].fileName} ({getMarketKey(compareItems[1].market)})
-                  </p>
-                </div>
-                <button type="button" onClick={() => setCompareIds([])} className="rounded-lg border border-[#DAD7D1] px-3 py-1.5 text-[10px] font-medium text-[#3A3A3A]">Clear</button>
-              </div>
-              <div className="mt-3 overflow-x-auto">
-                <table className="min-w-full text-left text-[11px]">
-                  <thead><tr className="border-b border-[#E8E5DF] text-[9px] uppercase tracking-[0.08em] text-[#8A8F86]"><th className="px-2 py-2">KPI</th><th className="px-2 py-2">Analysis A</th><th className="px-2 py-2">Analysis B</th><th className="px-2 py-2">Difference (B − A)</th></tr></thead>
-                  <tbody>
-                    {compareRows.map((row) => (
-                      <tr key={row.label} className="border-b border-[#EFEEEA]">
-                        <td className="px-2 py-2 font-medium text-[#2B2B2B]">{row.label}</td>
-                        <td className="px-2 py-2 text-[#62685F]">{formatComparisonValue(row.a)}</td>
-                        <td className="px-2 py-2 text-[#62685F]">{formatComparisonValue(row.b)}</td>
-                        <td className={`px-2 py-2 font-medium ${row.delta == null ? 'text-[#7B7F86]' : row.delta > 0 ? 'text-[#2E7D5B]' : row.delta < 0 ? 'text-[#C2413A]' : 'text-[#7B7F86]'}`}>
-                          {row.delta == null ? 'N/A' : `${row.delta > 0 ? '+' : ''}${row.delta.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-
-          <div className="mt-0 flex flex-wrap items-center justify-between gap-3 border-t border-[#E7E4DE] pt-3">
+          <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#E7E4DE] bg-[#FAF9F6]/95 px-4 py-3 backdrop-blur-sm md:-mx-5 md:px-5">
             <button type="button" onClick={() => navigate('/recommendations')} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] font-medium text-[#3A3A3A] hover:bg-[#FAF9F6]">
               <ArrowLeft size={14} />
               Back to Strategic Recommendations
             </button>
             <button
               type="button"
-              disabled={compareItems.length !== 2}
-              onClick={() => historyComparisonRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#1E3A2F] px-3 text-[11px] font-medium text-white hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={compareIds.length < 2}
+              onClick={compareSelectedAnalyses}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A2F] px-4 text-[12px] font-semibold text-white shadow-sm transition-colors hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:border disabled:border-[#DAD7D1] disabled:bg-white disabled:text-[#777B75] disabled:shadow-none"
             >
-              Compare Selected Markets
+              {compareIds.length < 2
+                ? 'Select at least 2 analyses to compare'
+                : `Compare Selected (${compareIds.length})`}
               <ArrowRight size={14} />
             </button>
           </div>

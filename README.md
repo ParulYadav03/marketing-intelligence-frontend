@@ -9,6 +9,7 @@ The application accepts a synthetic marketing CSV, calculates campaign performan
 3. **Recommendations:** the backend sends the calculated metrics to Gemini and validates the generated recommendation response. There is no static recommendation fallback.
 4. **Review and export:** approve, reject, or mark recommendations for later. Export includes all recommendations and their current statuses.
 5. **Market strategy and budget:** the Strategic Recommendations screen calls the existing `POST /api/recommendations/icp` endpoint with the selected market and loaded analysis, and displays the returned ICP only in a collapsible right panel. Recommendation cards do not repeat ICP content. The panel shows explicit insufficient-data or API-error states. Its what-if simulator uses loaded analysis data only, applies a 0.8 diminishing-return factor to projected revenue, and makes no simulator API calls or budget changes. If no analysis exists for the selected market, it asks for a dataset instead of showing invented figures.
+6. **Cross-market comparison:** open `/market-comparison` or choose **4. Market Comparison** in the sidebar to compare saved analyses across China, the United States, the United Kingdom (London), Chile, and any custom markets present in saved history. Cards, charts, synthesis, matrix values, and CSV export are calculated from saved analysis data; markets without a saved analysis remain explicitly empty. **5. Analysis History** retains saved-session reopen, comparison, and delete actions.
 
 Recommendation decisions are stored by the backend in Supabase, scoped to the analysis and recommendation. They are loaded when the Recommendations screen opens and survive navigation and page reloads. Apply the `recommendation_decisions` table from the backend repository's `supabase/schema.sql` before using persisted decisions.
 
@@ -86,7 +87,7 @@ npm run build
 npm run lint
 ```
 
-The frontend tests cover CSV validation/export, the review workflow and summary, route navigation and reset behavior, and analysis restore/loading behavior.
+The frontend tests cover CSV validation/export, the review workflow and summary, route navigation and reset behavior, saved-analysis restore/loading, and cross-market comparison empty states, filters, rankings, CSV export, and market actions.
 Frontend tests are organized under `tests/`; backend API tests are under `backend/tests/`.
 
 Run backend tests from the backend repository's `backend` directory:

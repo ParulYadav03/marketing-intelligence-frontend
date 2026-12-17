@@ -117,7 +117,7 @@ describe('consecutive new-analysis flow', () => {
     expect(screen.getByText('first.csv')).toBeTruthy();
     expect(analyzeFile).toHaveBeenCalledWith(expect.any(File), { market: 'Chile' });
 
-    fireEvent.click(screen.getByRole('button', { name: '3. Recommendations' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Step 3 - Strategic Recommendations' }));
     await screen.findByText('Review Search');
     fireEvent.click(screen.getByRole('button', { name: 'Start New Analysis' }));
 
@@ -178,12 +178,12 @@ describe('consecutive new-analysis flow', () => {
       analysis: { kpis: { total_spend: 100 } },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Analysis History/ }));
+    fireEvent.click(screen.getByRole('button', { name: '5. Analysis History' }));
     expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Analysis History/ }).getAttribute('aria-current')).toBe('page');
-    const topBar = screen.getByRole('banner');
-    expect(within(topBar).queryByRole('button', { name: /history|comparison/i })).toBeNull();
-    expect(topBar.textContent).not.toMatch(/history|comparison/i);
+    expect(screen.getByRole('button', { name: '5. Analysis History' }).getAttribute('aria-current')).toBe('page');
+    const topNavigation = screen.getByRole('navigation', { name: 'Current and next steps' });
+    expect(within(topNavigation).getByRole('button', { name: 'Step 5 - Analysis History' }).getAttribute('aria-current')).toBe('step');
+    expect(within(topNavigation).queryByRole('button', { name: 'Step 4 - Market Comparison' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reopen Analysis' }));
 
     expect(screen.getByLabelText('Target Market').value).toBe('United Kingdom (London)');
@@ -191,7 +191,7 @@ describe('consecutive new-analysis flow', () => {
     expect(screen.getByText('history.csv')).toBeTruthy();
   });
 
-  it('shows market summaries and compares two saved analyses from the history screen', async () => {
+  it('compares selected saved analyses from history on the market comparison step', async () => {
     localStorage.setItem('analysisHistory:demo-user', JSON.stringify([
       {
         id: 'china-session',
@@ -221,22 +221,104 @@ describe('consecutive new-analysis flow', () => {
     expect(screen.getByText('Cross-market performance comparison')).toBeTruthy();
     expect(screen.getAllByText('No saved analysis for this market.')).toHaveLength(2);
     expect(screen.getAllByRole('img', { name: 'Chile flag' }).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: /4\. Analysis History/ }).getAttribute('aria-current')).toBe('page');
-    const topBar = screen.getByRole('banner');
-    expect(within(topBar).queryByRole('button', { name: /history|comparison/i })).toBeNull();
-    expect(topBar.textContent).not.toMatch(/history|comparison/i);
+    expect(screen.getByRole('button', { name: '5. Analysis History' }).getAttribute('aria-current')).toBe('page');
+    const topNavigation = screen.getByRole('navigation', { name: 'Current and next steps' });
+    expect(within(topNavigation).getByRole('button', { name: 'Step 5 - Analysis History' }).getAttribute('aria-current')).toBe('step');
+    expect(within(topNavigation).queryByRole('button', { name: 'Step 4 - Market Comparison' })).toBeNull();
 
     const compareButtons = screen.getAllByRole('button', { name: 'Compare' });
     fireEvent.click(compareButtons[0]);
-    fireEvent.click(compareButtons[1]);
-    const compareAction = screen.getByRole('button', { name: 'Compare Selected Markets' });
+    const disabledCompareAction = screen.getByRole('button', {
+      name: 'Select at least 2 analyses to compare',
+    });
+    expect(disabledCompareAction.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    const compareAction = screen.getByRole('button', { name: 'Compare Selected (2)' });
     expect(compareAction.disabled).toBe(false);
+    expect(screen.queryByRole('region', { name: 'Analysis comparison' })).toBeNull();
     fireEvent.click(compareAction);
 
-    const comparison = await screen.findByRole('region', { name: 'Analysis comparison' });
-    expect(within(comparison).getByText('Revenue')).toBeTruthy();
-    expect(within(comparison).getByText('+300')).toBeTruthy();
-    expect(within(comparison).getAllByText('N/A')).toHaveLength(6);
+    expect(await screen.findByRole('heading', { name: 'Cross-Market Performance Comparison' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/market-comparison');
+    expect(screen.getByText('Comparing selected sessions (2):')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(2);
+    const comparisonTable = screen.getByRole('heading', { name: 'Regional Performance Matrix' }).closest('section');
+    expect(within(within(comparisonTable).getByRole('row', { name: /Total Revenue/ })).getByText('$200.00')).toBeTruthy();
+    expect(within(within(comparisonTable).getByRole('row', { name: /Total Revenue/ })).getByText('$500.00')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'AMIA Executive Synthesis' })).toBeTruthy();
+    expect(screen.getByTestId('comparison-chart')).toBeTruthy();
+  });
+
+  it('compares two selected analyses from the same market as separate datasets', async () => {
+    localStorage.setItem('analysisHistory:demo-user', JSON.stringify([
+      {
+        id: 'china-session-a',
+        market: 'China',
+        fileName: 'china-april.csv',
+        createdAt: '2026-04-02T10:00:00.000Z',
+        analysis: {
+          kpis: { total_spend: 100, total_revenue: 200, total_conversions: 5, roi: 100 },
+          channel_breakdown: [{ channel: 'Search', spend: 100, revenue: 200, roi: 100 }],
+        },
+      },
+      {
+        id: 'china-session-b',
+        market: 'China',
+        fileName: 'china-may.csv',
+        createdAt: '2026-04-01T10:00:00.000Z',
+        analysis: {
+          kpis: { total_spend: 250, total_revenue: 600, total_conversions: 12, roi: 140 },
+          channel_breakdown: [{ channel: 'Email', spend: 250, revenue: 600, roi: 140 }],
+        },
+      },
+    ]));
+    window.history.replaceState({}, '', '/history');
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Compare' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare Selected (2)' }));
+
+    expect(await screen.findByText('Comparing selected sessions (2):')).toBeTruthy();
+    const comparisonTable = screen.getByRole('heading', { name: 'Regional Performance Matrix' }).closest('section');
+    expect(within(comparisonTable).getByText('China (1)')).toBeTruthy();
+    expect(within(comparisonTable).getByText('China (2)')).toBeTruthy();
+    const revenueRow = within(comparisonTable).getByRole('row', { name: /Total Revenue/ });
+    expect(within(revenueRow).getByText('$200.00')).toBeTruthy();
+    expect(within(revenueRow).getByText('$600.00')).toBeTruthy();
+    expect(within(comparisonTable).getByText(/china-april\.csv/)).toBeTruthy();
+    expect(within(comparisonTable).getByText(/china-may\.csv/)).toBeTruthy();
+  });
+
+  it('allows selecting up to four history sessions for the comparison step', async () => {
+    const markets = ['China', 'United States', 'United Kingdom (London)', 'Chile', 'Brazil'];
+    localStorage.setItem('analysisHistory:demo-user', JSON.stringify(markets.map((market, index) => ({
+      id: `session-${index}`,
+      market,
+      fileName: `${market.replace(/\W+/g, '-').toLowerCase()}.csv`,
+      createdAt: `2026-04-${String(5 - index).padStart(2, '0')}T10:00:00.000Z`,
+      analysis: {
+        kpis: { total_spend: 100 + index, total_revenue: 200 + index, total_conversions: 5 + index, roi: 100 + index },
+        channel_breakdown: [{ channel: 'Search', spend: 100 + index, revenue: 200 + index, roi: 100 + index }],
+      },
+    }))));
+    window.history.replaceState({}, '', '/history');
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
+    for (let selection = 0; selection < 4; selection += 1) {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Compare' })[0]);
+    }
+
+    expect(screen.getByRole('button', { name: 'Compare Selected (4)' }).disabled).toBe(false);
+    expect(screen.getAllByRole('button', { name: 'Selected' })).toHaveLength(4);
+    expect(screen.getByRole('button', { name: 'Compare' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare Selected (4)' }));
+
+    expect(await screen.findByText('Comparing selected sessions (4):')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(4);
   });
 
 });
