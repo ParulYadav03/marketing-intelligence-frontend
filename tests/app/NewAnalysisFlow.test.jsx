@@ -241,7 +241,8 @@ describe('consecutive new-analysis flow', () => {
 
     expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
     expect(window.location.pathname).toBe('/market-comparison');
-    expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(2);
+    expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
     const comparisonTable = screen.getByRole('heading', { name: 'Regional Performance Matrix' }).closest('section');
     expect(within(within(comparisonTable).getByRole('row', { name: /^Revenue/ })).getByText('$200.00')).toBeTruthy();
     expect(within(within(comparisonTable).getByRole('row', { name: /^Revenue/ })).getByText('$500.00')).toBeTruthy();
@@ -282,8 +283,8 @@ describe('consecutive new-analysis flow', () => {
 
     expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
     const comparisonTable = screen.getByRole('heading', { name: 'Regional Performance Matrix' }).closest('section');
-    expect(within(comparisonTable).getByText('China (1)')).toBeTruthy();
-    expect(within(comparisonTable).getByText('China (2)')).toBeTruthy();
+    expect(within(comparisonTable).getByText('China (1) · china-april.csv')).toBeTruthy();
+    expect(within(comparisonTable).getByText('China (2) · china-may.csv')).toBeTruthy();
     const revenueRow = within(comparisonTable).getByRole('row', { name: /^Revenue/ });
     expect(within(revenueRow).getByText('$200.00')).toBeTruthy();
     expect(within(revenueRow).getByText('$600.00')).toBeTruthy();
@@ -318,7 +319,9 @@ describe('consecutive new-analysis flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /Compare Selected \(3\)/ }));
 
     expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(3);
+    expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
+    expect(screen.getByRole('table').querySelectorAll('thead th')).toHaveLength(6);
   });
 
 });

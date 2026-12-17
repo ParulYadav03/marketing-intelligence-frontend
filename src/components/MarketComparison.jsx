@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   BarChart3,
-  Check,
   Download,
   Sparkles,
   Target,
@@ -24,7 +23,6 @@ import {
   COMPARISON_METRICS,
   DUPLICATE_SELECTION_MESSAGE,
   MAX_COMPARISON_ANALYSES,
-  MAX_SELECTION_MESSAGE,
   compareAnalyses,
 } from '../utils/compareAnalyses';
 import { toCsvString } from '../utils/csvExport';
@@ -127,8 +125,11 @@ export default function MarketComparison({
 }) {
   const [selectedAnalysisIds, setSelectedAnalysisIds] = useState(
     () => Array.isArray(initialAnalyses)
-      ? initialAnalyses.slice(0, MAX_COMPARISON_ANALYSES).map((entry) => String(entry.id))
-      : [],
+      ? [
+        ...initialAnalyses.slice(0, MAX_COMPARISON_ANALYSES).map((entry) => String(entry.id)),
+        ...Array(Math.max(0, MAX_COMPARISON_ANALYSES - initialAnalyses.length)).fill(''),
+      ]
+      : Array(MAX_COMPARISON_ANALYSES).fill(''),
   );
   const [exportError, setExportError] = useState('');
   const [selectionError, setSelectionError] = useState('');
@@ -142,6 +143,7 @@ export default function MarketComparison({
   const isPinnedComparison = Array.isArray(initialAnalyses) && initialAnalyses.length > 0;
 
   const selectedEntries = selectedAnalysisIds
+    .filter(Boolean)
     .map((id) => analyses.find((entry) => String(entry.id) === id))
     .filter(Boolean);
   const activeMarkets = selectedEntries.map((entry) => entry.market || entry.analysis?.market || 'Unknown');
@@ -164,34 +166,30 @@ export default function MarketComparison({
 
   const roiDelta = comparison?.deltas.find((delta) => delta.metric === 'roi');
 
-  const toggleAnalysis = (entry) => {
-    const id = String(entry.id);
-    const isSelected = selectedAnalysisIds.includes(id);
-    if (isSelected) {
-      const next = selectedAnalysisIds.filter((selectedId) => selectedId !== id);
-      setSelectionError('');
-      setSelectedAnalysisIds(next);
-      onSelectionChange(next);
-      return;
-    }
-
-    const fingerprint = getAnalysisDatasetFingerprint(entry);
-    const duplicate = fingerprint && selectedEntries.find(
-      (selectedEntry) => getAnalysisDatasetFingerprint(selectedEntry) === fingerprint,
+  const updateSelectedAnalysis = (slotIndex, id) => {
+    const selection = selectedAnalysisIds.slice();
+    selection[slotIndex] = id;
+    const selected = selection.filter(Boolean);
+    const sameAnalysisSelected = Boolean(id) && selection.some(
+      (selectedId, index) => index !== slotIndex && selectedId === id,
     );
+    const fingerprint = id
+      ? getAnalysisDatasetFingerprint(analyses.find((entry) => String(entry.id) === id))
+      : null;
+    const duplicate = sameAnalysisSelected || (fingerprint && selected
+      .filter((selectedId) => selectedId !== id)
+      .some((selectedId) => {
+        const selectedEntry = analyses.find((entry) => String(entry.id) === selectedId);
+        return getAnalysisDatasetFingerprint(selectedEntry) === fingerprint;
+      }));
     if (duplicate) {
       setSelectionError(DUPLICATE_SELECTION_MESSAGE);
       return;
     }
-    if (selectedAnalysisIds.length >= MAX_COMPARISON_ANALYSES) {
-      setSelectionError(MAX_SELECTION_MESSAGE);
-      return;
-    }
 
-    const selection = [...selectedAnalysisIds, id];
     setSelectionError('');
     setSelectedAnalysisIds(selection);
-    onSelectionChange(selection);
+    onSelectionChange(selected);
   };
 
   const getSelectedEntry = (_market, index) => selectedEntries[index] || null;
@@ -207,7 +205,7 @@ export default function MarketComparison({
     return `${getMarketDisplayName(market, index)}${entry ? ` (${entryLabel(entry)})` : ''}`;
   };
 
-  const selectedAnalysisKey = selectedAnalysisIds.slice().sort().join('|');
+  const selectedAnalysisKey = selectedAnalysisIds.filter(Boolean).slice().sort().join('|');
   const selectedFingerprintKey = comparedEntries
     .map((entry) => `${String(entry.id)}:${getAnalysisDatasetFingerprint(entry) || ''}`)
     .sort()
@@ -475,6 +473,10 @@ export default function MarketComparison({
     if (!comparisonEntry) return 'No saved analysis';
     return formatMetricValue(metric.key, comparisonEntry.kpis[metric.key], comparisonEntry);
   };
+  const synthesisPoints = synthesis
+    .split(/\r?\n/)
+    .map((point) => point.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+    .filter(Boolean);
 
   return (
     <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-4 px-4 pb-24 pt-5 md:px-5" aria-label="Cross-market performance comparison">
@@ -497,37 +499,54 @@ export default function MarketComparison({
             <Sparkles size={14} className="text-[#A8874D]" />
             {chatOpen ? 'Ask AMIA' : 'Ask AMIA (Chat Closed)'}
           </button>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={!canCompare}
+            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-[#1E3A2F] px-3 text-[11px] font-semibold text-white hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download size={14} />
+            Export Comparison (CSV)
+          </button>
         </div>
       </header>
 
       {exportError && <div role="alert" className="rounded-lg border border-[#E8C9C5] bg-[#FFF2F1] px-3 py-2 text-[11px] text-[#8F3E35]">{exportError}</div>}
 
       <section aria-label="Market comparison filters" className="rounded-xl border border-[#E8E5DF] bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="mr-1 text-[11px] font-semibold text-[#30342F]">Select saved analyses (2-3):</span>
-          {analyses.map((entry) => {
-            const id = String(entry.id);
-            const selected = selectedAnalysisIds.includes(id);
-            const market = entry.market || entry.analysis?.market || 'Unknown';
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-label={`Select saved analysis for ${market} (${entry.fileName || 'Uploaded data'})`}
-                aria-pressed={selected}
-                onClick={() => toggleAnalysis(entry)}
-                className={`inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-2.5 text-[10px] font-semibold ${
-                  selected ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#454A44] hover:bg-[#F7F6F2]'
-                }`}
-                title={`${market} · ${entryLabel(entry)}`}
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-1.5">
+          <div>
+            <h2 className="text-[12px] font-semibold text-[#30342F]">Choose saved analyses</h2>
+            <p className="mt-0.5 text-[10px] text-[#777B75]">Select 2 or 3 analyses to compare. You can compare up to 3 at a time.</p>
+          </div>
+          <span className="text-[10px] text-[#777B75]">{selectedEntries.length} of {MAX_COMPARISON_ANALYSES} selected</span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: MAX_COMPARISON_ANALYSES }, (_, slotIndex) => (
+            <label key={slotIndex} className="block min-w-0">
+              <span className="mb-1 block text-[10px] font-medium text-[#555650]">Analysis {slotIndex + 1}</span>
+              <select
+                aria-label={`Saved analysis ${slotIndex + 1}`}
+                value={selectedAnalysisIds[slotIndex] || ''}
+                onChange={(event) => updateSelectedAnalysis(slotIndex, event.target.value)}
+                className="h-9 w-full min-w-0 rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[11px] text-[#30342F] outline-none focus:border-[#315D4A] focus:ring-2 focus:ring-[#315D4A]/10"
               >
-                {selected && <Check size={12} />}
-                <MarketFlag market={market} className="h-3.5 w-5" />
-                <span className="max-w-[220px] truncate">{market} · {entry.fileName || 'Uploaded data'}</span>
-              </button>
-            );
-          })}
-          <span className="ml-auto text-[9px] text-[#777B75]">{selectedAnalysisIds.length} of {MAX_COMPARISON_ANALYSES} selected</span>
+                <option value="">Choose a saved analysis</option>
+                {analyses.map((entry) => {
+                  const id = String(entry.id);
+                  const market = entry.market || entry.analysis?.market || 'Unknown';
+                  const selectedInAnotherSlot = selectedAnalysisIds.some(
+                    (selectedId, index) => index !== slotIndex && selectedId === id,
+                  );
+                  return (
+                    <option key={id} value={id} disabled={selectedInAnotherSlot}>
+                      {market} · {entryLabel(entry)}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          ))}
         </div>
         {selectionError && <p role="alert" className="mt-2 text-[11px] font-medium text-[#9F3933]">{selectionError}</p>}
       </section>
@@ -554,7 +573,7 @@ export default function MarketComparison({
         <section
           aria-label="Overall winner"
           data-testid="overall-winner"
-          className={`rounded-xl border p-4 shadow-[0_1px_2px_rgba(28,36,32,0.03)] ${
+          className={`order-1 rounded-xl border p-4 shadow-[0_1px_2px_rgba(28,36,32,0.03)] ${
             comparison.status === 'ok'
               ? 'border-[#C9A96E] bg-[#FBF6E8]'
               : 'border-[#DAD7D1] bg-[#FAF9F6]'
@@ -592,8 +611,8 @@ export default function MarketComparison({
       )}
 
       {canCompare && comparison && (
-        <section aria-labelledby="regional-matrix-heading" className="overflow-hidden rounded-xl border border-[#E5E1D9] bg-white shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3.5">
+        <section aria-labelledby="regional-matrix-heading" className="order-3 overflow-hidden rounded-xl border border-[#E5E1D9] bg-white shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-3">
             <h2 id="regional-matrix-heading" className="flex items-center gap-2 text-[13px] font-semibold text-[#252A25]">
               <Target size={15} className="text-[#416A54]" />
               Regional Performance Matrix
@@ -602,27 +621,24 @@ export default function MarketComparison({
               One column per selected analysis
             </span>
           </div>
-          <div className="mt-2 overflow-x-auto px-3.5 pb-3.5">
-            <table className="min-w-[860px] w-full border-collapse text-left text-[10px]">
+          <div className="mt-2 overflow-x-auto px-3 pb-3">
+            <table className="min-w-[860px] w-full border-collapse text-left text-[9px] leading-[12px]">
               <thead>
                 <tr className="border-b border-[#E8E5DF] bg-[#FCFBF8]">
-                  <th scope="col" className="w-[150px] px-2.5 py-2 font-semibold text-[#5D625B]">Metric</th>
+                  <th scope="col" className="w-[150px] px-2.5 py-1 font-semibold text-[#5D625B]">Metric</th>
                   {activeMarkets.map((market, index) => {
                     const entry = getSelectedEntry(market, index);
                     return (
-                      <th key={`${entry?.id || market}-${index}`} scope="col" className="min-w-[145px] px-2.5 py-2">
-                        <div className="flex items-center gap-1.5 font-semibold text-[#252A25]">
+                      <th key={`${entry?.id || market}-${index}`} scope="col" className="min-w-[145px] px-2.5 py-1">
+                        <div className="flex items-center gap-1.5 font-semibold text-[#252A25]" title={entry ? `${getMarketDisplayName(market, index)} · ${entryLabel(entry)}` : undefined}>
                           <MarketFlag market={market} className="h-3 w-[18px]" />
-                          <span className="truncate">{getMarketDisplayName(market, index)}</span>
+                          <span className="truncate">{getMarketDisplayName(market, index)} · {entry?.fileName || 'Uploaded data'}</span>
                         </div>
-                        <p className="mt-1 max-w-full truncate text-[8px] font-normal text-[#686D67]" title={entry ? entryLabel(entry) : undefined}>
-                          {entry ? entryLabel(entry) : 'Saved analysis unavailable'}
-                        </p>
                       </th>
                     );
                   })}
-                  <th scope="col" className="min-w-[110px] px-2.5 py-2 font-semibold text-[#5D625B]">Delta (vs Winner)</th>
-                  <th scope="col" className="min-w-[120px] px-2.5 py-2 font-semibold text-[#5D625B]">Winner</th>
+                  <th scope="col" className="min-w-[110px] px-2.5 py-1 font-semibold text-[#5D625B]">Delta (vs Winner)</th>
+                  <th scope="col" className="min-w-[120px] px-2.5 py-1 font-semibold text-[#5D625B]">Winner</th>
                 </tr>
               </thead>
               <tbody>
@@ -639,7 +655,7 @@ export default function MarketComparison({
                       : 'N/A';
                   return (
                     <tr key={metric.key} className="border-b border-[#EFEEEA] last:border-0">
-                      <th scope="row" className="px-2.5 py-2 font-medium text-[#4C514B]">{metric.label}</th>
+                      <th scope="row" className="px-2.5 py-0.5 font-medium text-[#4C514B]">{metric.label}</th>
                       {activeMarkets.map((market, index) => {
                         const entry = getSelectedEntry(market, index);
                         const comparisonEntry = comparison.entries[index];
@@ -650,7 +666,7 @@ export default function MarketComparison({
                         return (
                           <td
                             key={`${entry?.id || market}-${index}`}
-                            className={`px-2.5 py-2 ${showGold ? 'bg-[#FBF6E8] font-semibold text-[#735B31]' : 'text-[#343832]'}`}
+                            className={`px-2.5 py-0.5 ${showGold ? 'bg-[#FBF6E8] font-semibold text-[#735B31]' : 'text-[#343832]'}`}
                           >
                             <div className="flex flex-col gap-0.5">
                               <span>{metricCellValue(metric, comparisonEntry)}</span>
@@ -661,29 +677,29 @@ export default function MarketComparison({
                           </td>
                         );
                       })}
-                      <td className="px-2.5 py-2 text-[#4C514B]">{delta?.vsWinner ?? 'N/A'}</td>
-                      <td className="px-2.5 py-2 font-medium text-[#4C514B]">{winnerDisplay}</td>
+                      <td className="px-2.5 py-0.5 text-[#4C514B]">{delta?.vsWinner ?? 'N/A'}</td>
+                      <td className="px-2.5 py-0.5 font-medium text-[#4C514B]">{winnerDisplay}</td>
                     </tr>
                   );
                 })}
                 <tr className="border-t border-[#E8E5DF] bg-[#FCFBF8]">
-                  <th scope="row" className="px-2.5 py-2 font-medium text-[#4C514B]">Actions</th>
+                  <th scope="row" className="px-2.5 py-0.5 font-medium text-[#4C514B]">Actions</th>
                   {activeMarkets.map((market, index) => {
                     const entry = getSelectedEntry(market, index);
                     return (
-                      <td key={`${entry?.id || market}-${index}`} className="px-2.5 py-2">
+                      <td key={`${entry?.id || market}-${index}`} className="px-2.5 py-0.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <button type="button" onClick={() => onReopenAnalysis(entry, '/recommendations')} className="inline-flex items-center gap-1 font-semibold text-[#315D4A] hover:underline">
                             View Recommendations <ArrowRight size={11} />
                           </button>
-                          <button type="button" onClick={() => onReopenAnalysis(entry, '/results')} className="inline-flex items-center gap-1 rounded-full border border-[#DAD7D1] bg-white px-2 py-1 font-medium text-[#454A44] hover:bg-[#F5F3EC]">
+                          <button type="button" onClick={() => onReopenAnalysis(entry, '/results')} className="inline-flex items-center gap-1 rounded-full border border-[#DAD7D1] bg-white px-1.5 py-0.5 font-medium text-[#454A44] hover:bg-[#F5F3EC]">
                             Reopen
                           </button>
                         </div>
                       </td>
                     );
                   })}
-                  <td colSpan={2} className="px-2.5 py-2 text-[#8A8F86]">N/A</td>
+                  <td colSpan={2} className="px-2.5 py-0.5 text-[#8A8F86]">N/A</td>
                 </tr>
               </tbody>
             </table>
@@ -692,88 +708,8 @@ export default function MarketComparison({
       )}
 
       {canCompare && comparison && (
-        <section
-          aria-label="Market performance cards"
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
-        >
-          {selectedEntries.map((entry, index) => {
-            const market = entry.market || entry.analysis?.market || 'Unknown';
-            const comparisonEntry = comparison.entries[index];
-            const roi = comparisonEntry?.kpis?.roi ?? null;
-            const topRoi = comparison.metricWinners.roi === comparisonEntry?.id;
-            const displayMarket = getMarketDisplayName(market, index);
-            return (
-              <button
-                key={`${entry.id}-${index}`}
-                type="button"
-                aria-label={`Open ${displayMarket} analysis ${entry.fileName || 'Uploaded data'}`}
-                onClick={() => onReopenAnalysis(entry, '/results')}
-                className={`min-h-[104px] rounded-xl border bg-white p-3 text-left shadow-[0_1px_2px_rgba(28,36,32,0.03)] transition hover:-translate-y-0.5 hover:shadow-md ${
-                  topRoi ? 'border-[#C9A96E] ring-1 ring-[#C9A96E]/30' : 'border-[#E5E1D9]'
-                }`}
-              >
-                <span className="flex items-start justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-[#252A25]">
-                    <MarketFlag market={market} />
-                    <span className="truncate">{displayMarket}</span>
-                  </span>
-                  {topRoi && <span className="shrink-0 rounded-full bg-[#F4EEE0] px-2 py-0.5 text-[8px] font-bold tracking-wide text-[#80683A]">★ TOP ROI</span>}
-                </span>
-                <span className="mt-2 block text-[22px] leading-none font-semibold text-[#214536]">
-                  {formatPercent(roi)} <span className="text-[13px] font-normal text-[#777B75]">ROI</span>
-                </span>
-                <span className="mt-1.5 block truncate text-[9px] text-[#686D67]">
-                  Rev {formatCurrency(comparisonEntry?.kpis?.revenue, true)} · Spend {formatCurrency(comparisonEntry?.kpis?.spend, true)}
-                </span>
-                <span className="mt-1 block truncate text-[9px] text-[#8A8F86]">
-                  {comparisonEntry?.dateRange || 'Date range N/A'} · {comparisonEntry?.rowsCount ?? 0} rows
-                </span>
-              </button>
-            );
-          })}
-        </section>
-      )}
-
-      {canCompare && comparison && (
-        <section aria-labelledby="best-worst-heading" className="rounded-xl border border-[#E5E1D9] bg-white p-3.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
-          <h2 id="best-worst-heading" className="flex items-center gap-2 text-[13px] font-semibold text-[#252A25]">
-            <Target size={15} className="text-[#416A54]" />
-            Best & Worst Campaign / Channel
-          </h2>
-          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {comparison.entries.map((entry) => (
-              <article key={entry.id} className="rounded-lg border border-[#EFEEEA] bg-[#FCFBF8] p-3 text-[10px]">
-                <div className="flex items-center gap-1.5 font-semibold text-[#252A25]">
-                  <MarketFlag market={entry.market} className="h-3 w-[18px]" />
-                  <span className="truncate">{entry.market}</span>
-                </div>
-                <p className="mt-1 text-[9px] text-[#8A8F86]">
-                  {entry.dateRange || 'Date range N/A'} · {entry.rowsCount} rows
-                </p>
-                <dl className="mt-2 space-y-1">
-                  {[
-                    ['Best Campaign', entry.bestCampaign],
-                    ['Best Channel', entry.bestChannel],
-                    ['Worst Campaign', entry.worstCampaign],
-                    ['Worst Channel', entry.worstChannel],
-                  ].map(([label, item]) => (
-                    <div key={label} className="flex items-start justify-between gap-2">
-                      <dt className="shrink-0 text-[#777B75]">{label}</dt>
-                      <dd className="text-right font-medium text-[#343832]">
-                        {item ? `${item.name} (ROI ${formatPercent(item.roi)})` : 'N/A'}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {canCompare && comparison && (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-          <section aria-labelledby="market-efficiency-heading" className="min-w-0 rounded-xl border border-[#E5E1D9] bg-white p-3.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
+        <div className="order-2 grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <section aria-labelledby="market-efficiency-heading" className="min-h-[126px] min-w-0 rounded-xl border border-[#E5E1D9] bg-white p-3 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
             <header className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="market-efficiency-heading" className="flex items-center gap-2 text-[13px] font-semibold text-[#252A25]">
                 <BarChart3 size={15} className="text-[#416A54]" />
@@ -785,15 +721,15 @@ export default function MarketComparison({
               </div>
             </header>
             {comparedEntries.some((entry) => isNumber(entry.normalized?.kpis?.totalRevenue) || isNumber(entry.normalized?.kpis?.totalSpend)) ? (
-              <div className="mt-2 h-[230px]" data-testid="comparison-chart">
+              <div className="mt-1 h-[82px]" data-testid="comparison-chart">
                 <p className="sr-only" data-testid="comparison-chart-data">
                   {chartData.map((item) => `${item.market}: revenue ${formatCurrency(item.revenue)}, spend ${formatCurrency(item.spend)}`).join('; ')}
                 </p>
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chartData} margin={{ top: 12, right: 8, left: 0, bottom: 0 }}>
+                  <ComposedChart data={chartData} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
                     <CartesianGrid stroke="#E8E5DF" strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="market" tick={{ fontSize: 10, fill: '#686D67' }} axisLine={{ stroke: '#DAD7D1' }} tickLine={false} />
-                    <YAxis tickFormatter={(value) => formatCurrency(value, true)} tick={{ fontSize: 9, fill: '#777B75' }} axisLine={false} tickLine={false} width={58} />
+                    <XAxis dataKey="market" tick={{ fontSize: 9, fill: '#686D67' }} axisLine={{ stroke: '#DAD7D1' }} tickLine={false} />
+                    <YAxis hide tickFormatter={(value) => formatCurrency(value, true)} />
                     <Tooltip formatter={(value) => formatCurrency(value)} />
                     <Bar dataKey="revenue" name="Total Revenue" fill="#1E3A2F" radius={[4, 4, 0, 0]} maxBarSize={34} />
                     <Bar dataKey="spend" name="Total Spend" fill="#C9A96E" radius={[4, 4, 0, 0]} maxBarSize={34} />
@@ -801,13 +737,13 @@ export default function MarketComparison({
                 </ResponsiveContainer>
               </div>
             ) : (
-              <div role="status" className="mt-3 flex h-[210px] items-center justify-center rounded-lg border border-dashed border-[#E4E0D7] bg-[#FCFBF8] px-4 text-center text-[11px] text-[#777B75]">
+              <div role="status" className="mt-3 flex h-[82px] items-center justify-center rounded-lg border border-dashed border-[#E4E0D7] bg-[#FCFBF8] px-4 text-center text-[11px] text-[#777B75]">
                 No saved market data is available for the selected comparison.
               </div>
             )}
           </section>
 
-          <section aria-labelledby="market-synthesis-heading" aria-label="AI Insight" className="min-w-0 rounded-xl border border-[#E5E1D9] bg-white p-3.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
+          <section aria-labelledby="market-synthesis-heading" aria-label="AI Insight" className="min-h-[126px] min-w-0 rounded-xl border border-[#E5E1D9] bg-white p-3 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
             <header className="flex items-center justify-between gap-2">
               <h2 id="market-synthesis-heading" className="flex items-center gap-2 text-[13px] font-semibold text-[#252A25]">
                 <Sparkles size={15} className="text-[#A8874D]" />
@@ -816,9 +752,9 @@ export default function MarketComparison({
               <span className="rounded-full bg-[#F7F2E6] px-2 py-1 text-[8px] font-semibold tracking-wide text-[#80683A]">EXECUTIVE BRIEFING</span>
             </header>
             {synthesisLoading ? (
-              <p role="status" className="mt-3 text-[11px] text-[#777B75]">AMIA is preparing the comparison insight...</p>
+              <p role="status" className="mt-2 text-[10px] text-[#777B75]">AMIA is preparing the comparison insight...</p>
             ) : synthesisError ? (
-              <div className="mt-3">
+              <div className="mt-2">
                 <p role="alert" className="text-[11px] text-[#9F3933]">{synthesisError}</p>
                 <button
                   type="button"
@@ -829,26 +765,15 @@ export default function MarketComparison({
                 </button>
               </div>
             ) : (
-              <p className="mt-3 whitespace-pre-wrap text-[11px] leading-5 text-[#343832]">{synthesis}</p>
+              <ul className="mt-2 max-h-[82px] list-disc space-y-0.5 overflow-y-auto pl-4 text-[9px] leading-4 text-[#343832]">
+                {synthesisPoints.map((point, index) => <li key={`${index}-${point}`}>{point}</li>)}
+              </ul>
             )}
           </section>
         </div>
       )}
 
-      {canCompare && (
-        <section aria-label="Export comparison" className="flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={handleExport}
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-[#1E3A2F] px-3 text-[11px] font-semibold text-white hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Download size={14} />
-            Export Comparison (CSV)
-          </button>
-        </section>
-      )}
-
-      <footer className="sticky bottom-0 z-10 -mx-4 mt-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#E7E4DE] bg-[#FAF9F6]/95 px-4 py-2.5 backdrop-blur-sm md:-mx-5 md:px-5">
+      <footer className="order-10 sticky bottom-0 z-10 -mx-4 mt-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#E7E4DE] bg-[#FAF9F6]/95 px-4 py-2.5 backdrop-blur-sm md:-mx-5 md:px-5">
         <button type="button" onClick={onBack} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] font-medium text-[#3A3A3A] hover:bg-[#F8F7F4]">
           <ArrowLeft size={14} />
           {backLabel}

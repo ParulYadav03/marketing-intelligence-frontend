@@ -370,8 +370,13 @@ describe('App recommendation decision persistence', () => {
     window.history.replaceState({}, '', '/market-comparison');
     render(<App />);
 
-    (await screen.findAllByRole('button', { name: /Select saved analysis for/ }))
-      .forEach((button) => fireEvent.click(button));
+    await screen.findByRole('combobox', { name: 'Saved analysis 1' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved analysis 1' }), {
+      target: { value: 'comparison-analysis' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved analysis 2' }), {
+      target: { value: 'comparison-analysis-chile' },
+    });
     fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
 
     expect(await screen.findByRole('heading', { name: 'Market Comparison' })).toBeTruthy();
@@ -416,8 +421,13 @@ describe('App recommendation decision persistence', () => {
     });
     render(<App />);
 
-    (await screen.findAllByRole('button', { name: /Select saved analysis for/ }))
-      .forEach((button) => fireEvent.click(button));
+    await screen.findByRole('combobox', { name: 'Saved analysis 1' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved analysis 1' }), {
+      target: { value: 'comparison-analysis' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved analysis 2' }), {
+      target: { value: 'comparison-analysis-chile' },
+    });
     fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
     fireEvent.change(await screen.findByPlaceholderText(/Ask AMIA about these recommendations/), {
       target: { value: 'How did Google perform?' },

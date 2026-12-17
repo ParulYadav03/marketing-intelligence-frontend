@@ -129,10 +129,13 @@ function comparisonEntries() {
   ];
 }
 
-function selectedAnalysisButton(market, fileName) {
-  return screen.getByRole('button', {
-    name: `Select saved analysis for ${market} (${fileName})`,
-  });
+function selectSavedAnalysis(slot, market, fileName, optionIndex = 0) {
+  const select = screen.getByRole('combobox', { name: `Saved analysis ${slot}` });
+  const options = Array.from(select.options).filter((option) =>
+    option.textContent.startsWith(`${market} · ${fileName}`),
+  );
+  if (!options[optionIndex]) throw new Error(`Missing saved analysis option for ${market} (${fileName})`);
+  fireEvent.change(select, { target: { value: options[optionIndex].value } });
 }
 
 function historyCard(history, fileName) {
@@ -182,8 +185,8 @@ describe('Screen 4 - Market Comparison', () => {
     }));
     render(<MarketComparison analyses={[first, duplicate]} />);
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Select saved analysis for China (sample-data.csv)' })[0]);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Select saved analysis for China (sample-data.csv)' })[1]);
+    selectSavedAnalysis(1, 'China', 'sample-data.csv');
+    selectSavedAnalysis(2, 'China', 'sample-data.csv', 1);
 
     expect(screen.getByRole('alert').textContent).toContain(
       'These are the same analyses, comparison will show no difference',
@@ -234,11 +237,11 @@ describe('Screen 4 - Market Comparison', () => {
     expect(screen.queryByTestId('comparison-chart')).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
 
-    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
+    selectSavedAnalysis(1, 'China', 'china.csv');
     expect(screen.getByText('Select at least 2 analyses to compare')).toBeTruthy();
     expect(screen.queryByTestId('comparison-chart')).toBeNull();
 
-    fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect(await screen.findByTestId('comparison-chart')).toBeTruthy();
     expect(screen.getByRole('table').textContent).toContain('Spend');
   });
@@ -247,24 +250,17 @@ describe('Screen 4 - Market Comparison', () => {
     seedComparison(comparisonEntries());
     render(<App />);
 
-    expect(screen.getByRole('button', { name: /Select saved analysis for Japan/ })).toBeTruthy();
-    const savedButtons = [
-      selectedAnalysisButton('China', 'china.csv'),
-      selectedAnalysisButton('Chile', 'chile.csv'),
-      selectedAnalysisButton('United Kingdom (London)', 'uk.csv'),
-      selectedAnalysisButton('United States', 'us.csv'),
-      selectedAnalysisButton('Japan', 'japan.csv'),
-    ];
-    savedButtons.slice(0, 3).forEach((button) => fireEvent.click(button));
+    expect(screen.getAllByRole('option', { name: /Japan · japan.csv/ }).length).toBeGreaterThan(0);
+    expect(screen.getByText('Select 2 or 3 analyses to compare. You can compare up to 3 at a time.')).toBeTruthy();
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
+    selectSavedAnalysis(3, 'United Kingdom (London)', 'uk.csv');
     expect(await screen.findByTestId('comparison-chart')).toBeTruthy();
-    fireEvent.click(savedButtons[3]);
-    expect(screen.getByRole('alert').textContent).toContain('You can compare up to 3 analyses at a time');
-    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(3);
-    expect(screen.queryByRole('button', { name: /Select saved analysis for Japan/ })).toBeTruthy();
-
-    fireEvent.click(savedButtons[0]);
-    fireEvent.click(savedButtons[1]);
-    fireEvent.click(savedButtons[2]);
+    expect(screen.getAllByLabelText(/^Saved analysis /)).toHaveLength(3);
+    expect(screen.getByText('3 of 3 selected')).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved analysis 1' }), { target: { value: '' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved analysis 2' }), { target: { value: '' } });
+    expect(screen.getByText('1 of 3 selected')).toBeTruthy();
     expect(screen.getByText('Select at least 2 analyses to compare')).toBeTruthy();
     expect(screen.queryByTestId('comparison-chart')).toBeNull();
   });
@@ -284,18 +280,16 @@ describe('Screen 4 - Market Comparison', () => {
     seedComparison(entries);
     render(<App />);
 
-    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
-    fireEvent.click(selectedAnalysisButton('Chile', 'chile-zero.csv'));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile-zero.csv');
     expect(await screen.findByTestId('comparison-chart')).toBeTruthy();
 
-    const cards = screen.getByRole('region', { name: 'Market performance cards' });
-    const chinaCard = within(cards).getByRole('button', { name: 'Open China analysis china.csv' });
-    const chileCard = within(cards).getByRole('button', { name: 'Open Chile analysis chile-zero.csv' });
-    expect(chinaCard.textContent).toContain('150.0%');
-    expect(chinaCard.textContent).toContain('TOP ROI');
-    expect(chileCard.textContent).toContain('N/A');
-    expect(chileCard.textContent).not.toContain('TOP ROI');
-    expect(cards.textContent).not.toMatch(/NaN|Infinity|undefined/);
+    const roiRow = within(screen.getByRole('table')).getByRole('row', { name: /^ROI/ });
+    expect(roiRow.textContent).toContain('150.0%');
+    expect(roiRow.textContent).toContain('N/A');
+    expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
+    expect(screen.getByRole('table').textContent).not.toMatch(/NaN|Infinity|undefined/);
   });
 
   it('keeps chart and matrix values tied to selected analysis data without inventing markets', async () => {
@@ -306,8 +300,8 @@ describe('Screen 4 - Market Comparison', () => {
     seedComparison(entries);
     render(<App />);
 
-    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
-    fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     const chart = await screen.findByTestId('comparison-chart');
     expect(screen.getByTestId('comparison-chart-data').textContent).toContain(
       'China · china.csv: revenue $250.00, spend $100.00',
@@ -316,7 +310,7 @@ describe('Screen 4 - Market Comparison', () => {
       'Chile · chile.csv: revenue N/A, spend N/A',
     );
     expect(screen.getByRole('table').textContent).toContain('N/A');
-    expect(screen.queryByRole('button', { name: /Select saved analysis for Japan/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /Japan · japan.csv/ })).toBeNull();
     expect(chart).toBeTruthy();
   });
 
@@ -326,8 +320,8 @@ describe('Screen 4 - Market Comparison', () => {
     askQuestion.mockRejectedValueOnce(new Error('backend unavailable'));
     render(<App />);
 
-    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
-    fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect((await screen.findByRole('alert')).textContent).toContain('AI insight could not be loaded. Please retry.');
     expect(screen.queryByText(/Japan/)).toBeNull();
     expect(screen.getByTestId('overall-winner')).toBeTruthy();
@@ -363,8 +357,8 @@ describe('Screen 4 - Market Comparison', () => {
       }));
     render(<App />);
 
-    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
-    fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect((await screen.findByRole('alert')).textContent).toContain('AI insight could not be loaded. Please retry.');
     fireEvent.click(screen.getByRole('button', { name: 'Retry AI Insight' }));
     expect(await screen.findByText(/China revenue \$250/)).toBeTruthy();
@@ -378,8 +372,8 @@ describe('Screen 4 - Market Comparison', () => {
     });
     render(<App />);
 
-    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
-    fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect((await screen.findByRole('alert')).textContent).toContain('AI insight could not be loaded. Please retry.');
     fireEvent.click(screen.getByRole('button', { name: 'Retry AI Insight' }));
     const synthesis = within(screen.getByRole('region', { name: 'AI Insight' }));
@@ -403,8 +397,8 @@ describe('Screen 4 - Market Comparison', () => {
     try {
       seedComparison(comparisonEntries().slice(0, 2));
       render(<App />);
-      fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
-      fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
+      selectSavedAnalysis(1, 'China', 'china.csv');
+      selectSavedAnalysis(2, 'Chile', 'chile.csv');
       await screen.findByTestId('comparison-chart');
       fireEvent.click(screen.getByRole('button', { name: 'Export Comparison (CSV)' }));
 
@@ -447,8 +441,8 @@ describe('Screen 4 - Market Comparison', () => {
       entries[1].analysis.kpis.total_clicks = undefined;
       seedComparison(entries);
       render(<App />);
-      fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
-      fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
+      selectSavedAnalysis(1, 'China', 'china.csv');
+      selectSavedAnalysis(2, 'Chile', 'chile.csv');
       await screen.findByTestId('comparison-chart');
       fireEvent.click(screen.getByRole('button', { name: 'Export Comparison (CSV)' }));
 
@@ -487,8 +481,8 @@ describe('Screen 4 - Market Comparison', () => {
     cleanup();
 
     render(<MarketComparison analyses={entries} />);
-    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
-    fireEvent.click(selectedAnalysisButton('United Kingdom (London)', 'uk.csv'));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'United Kingdom (London)', 'uk.csv');
     expect(await screen.findByTestId('overall-winner-reason')).toHaveProperty(
       'textContent',
       'UK is performing best - 200% ROI vs China 150% (+50% better)',
@@ -510,7 +504,8 @@ describe('Screen 4 - Market Comparison', () => {
     expect(screen.getByTestId('overall-winner-reason').textContent).toBe(
       'China is performing best - 150% ROI vs Chile 50% (+100% better)',
     );
-    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Saved analysis 1' }), { target: { value: '' } });
+    expect(screen.getByText('1 of 3 selected')).toBeTruthy();
     expect(screen.getByText('Select at least 2 analyses to compare')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to Analysis History' }));
     expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();

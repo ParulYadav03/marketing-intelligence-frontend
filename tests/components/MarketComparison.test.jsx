@@ -26,10 +26,33 @@ function makeAnalysis({
   };
 }
 
+function selectSavedAnalysis(slot, market, fileName) {
+  const select = screen.getByRole('combobox', { name: `Saved analysis ${slot}` });
+  const option = Array.from(select.options).find((candidate) =>
+    candidate.textContent.startsWith(`${market} · ${fileName}`),
+  );
+  if (!option) throw new Error(`Missing saved analysis option for ${market} (${fileName})`);
+  fireEvent.change(select, { target: { value: option.value } });
+}
+
 describe('MarketComparison', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('keeps Ask AMIA and Export together and provides exactly three saved-analysis selectors', () => {
+    render(<MarketComparison analyses={[
+      makeAnalysis(),
+      makeAnalysis({ id: 'chile-analysis', market: 'Chile', fileName: 'chile.csv' }),
+    ]} />);
+
+    const askButton = screen.getByRole('button', { name: 'Ask AMIA (Chat Closed)' });
+    const exportButton = screen.getByRole('button', { name: 'Export Comparison (CSV)' });
+    expect(askButton.parentElement).toBe(exportButton.parentElement);
+    expect(exportButton.disabled).toBe(true);
+    expect(screen.getAllByLabelText(/^Saved analysis /)).toHaveLength(3);
+    expect(screen.getByText('Select 2 or 3 analyses to compare. You can compare up to 3 at a time.')).toBeTruthy();
   });
 
   it('does not render a comparison until at least two saved analyses are selected', () => {
@@ -40,26 +63,26 @@ describe('MarketComparison', () => {
 
     expect(screen.getByText('Select at least 2 analyses to compare')).toBeTruthy();
     expect(screen.queryByTestId('comparison-chart')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
     expect(screen.getByText('Select at least 2 analyses to compare')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect(screen.getByTestId('comparison-chart')).toBeTruthy();
     expect(screen.getByRole('table').textContent).toContain('Impressions');
   });
 
-  it('derives ROI from spend and revenue and tags only the best analysis', async () => {
+  it('derives ROI in the matrix without rendering extra market cards', async () => {
     render(<MarketComparison analyses={[
       makeAnalysis(),
       makeAnalysis({ id: 'chile-zero', market: 'Chile', fileName: 'chile.csv', spend: 0, revenue: 10 }),
     ]} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
-    const cards = await screen.findByRole('region', { name: 'Market performance cards' });
-    expect(within(cards).getByRole('button', { name: 'Open China analysis china.csv' }).textContent).toContain('150.0%');
-    expect(within(cards).getByRole('button', { name: 'Open China analysis china.csv' }).textContent).toContain('TOP ROI');
-    expect(within(cards).getByRole('button', { name: 'Open Chile analysis chile.csv' }).textContent).toContain('N/A');
-    expect(within(cards).getByRole('button', { name: 'Open Chile analysis chile.csv' }).textContent).not.toContain('TOP ROI');
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
+    const roiRow = within(await screen.findByRole('table')).getByRole('row', { name: /^ROI/ });
+    expect(roiRow.textContent).toContain('150.0%');
+    expect(roiRow.textContent).toContain('N/A');
+    expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
   });
 
   it('shows a real 500 synthesis failure with an explicit retry action', async () => {
@@ -83,8 +106,8 @@ describe('MarketComparison', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect((await screen.findByRole('alert')).textContent).toContain('AI insight could not be loaded. Please retry.');
     expect(screen.getByTestId('overall-winner')).toBeTruthy();
     expect(screen.getByRole('table')).toBeTruthy();
@@ -100,6 +123,25 @@ describe('MarketComparison', () => {
     expect(signals[1]).toBeInstanceOf(AbortSignal);
     expect(signals[1]).not.toBe(signals[0]);
     expect(signals[0].aborted).toBe(false);
+  });
+
+  it('renders multiline AI synthesis as executive briefing bullets', async () => {
+    render(
+      <MarketComparison
+        analyses={[
+          makeAnalysis(),
+          makeAnalysis({ id: 'chile-analysis', market: 'Chile', fileName: 'chile.csv' }),
+        ]}
+        onGenerateSynthesis={() => Promise.resolve('Winner evidence.\nNext action.')}
+      />,
+    );
+
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
+    const insight = within(await screen.findByRole('region', { name: 'AI Insight' }));
+    expect(await insight.findByText('Winner evidence.')).toBeTruthy();
+    expect(insight.getAllByRole('listitem')).toHaveLength(2);
+    expect(insight.getByText('Next action.')).toBeTruthy();
   });
 
   it('requests the same comparison only once across StrictMode and re-renders', async () => {
@@ -168,12 +210,12 @@ describe('MarketComparison', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect(screen.getByText('AMIA is preparing the comparison insight...')).toBeTruthy();
     await waitFor(() => expect(onGenerateSynthesis).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for United Kingdom (London) (uk.csv)' }));
+    selectSavedAnalysis(3, 'United Kingdom (London)', 'uk.csv');
     await waitFor(() => expect(abortEvents).toHaveLength(1));
     await waitFor(() => expect(onGenerateSynthesis).toHaveBeenCalledTimes(2));
     expect(screen.getByText('AMIA is preparing the comparison insight...')).toBeTruthy();
@@ -195,8 +237,8 @@ describe('MarketComparison', () => {
       makeAnalysis({ id: 'uk-analysis', market: 'United Kingdom (London)', fileName: 'uk.csv', spend: 100, revenue: 469 }),
     ]} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for United Kingdom (London) (uk.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'United Kingdom (London)', 'uk.csv');
     expect(await screen.findByTestId('overall-winner-reason')).toHaveProperty(
       'textContent',
       'UK is performing best - 369% ROI vs China 150% (+219% better)',
@@ -204,20 +246,20 @@ describe('MarketComparison', () => {
     expect(screen.getByText('Currency differs - compare ratios, not absolute values')).toBeTruthy();
   });
 
-  it('renders a neutral tie state without a TOP ROI badge', async () => {
+  it('renders a neutral tie state in the matrix without extra market cards', async () => {
     render(<MarketComparison analyses={[
       makeAnalysis({ spend: 100, revenue: 250 }),
       makeAnalysis({ id: 'uk-analysis', market: 'United Kingdom (London)', fileName: 'uk.csv', spend: 200, revenue: 500 }),
     ]} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for United Kingdom (London) (uk.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'United Kingdom (London)', 'uk.csv');
     expect(await screen.findByTestId('overall-winner-reason')).toHaveProperty(
       'textContent',
       'Tie - Both have 150% ROI',
     );
-    const cards = screen.getByRole('region', { name: 'Market performance cards' });
-    expect(cards.textContent).not.toContain('TOP ROI');
+    expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
     expect(screen.getByRole('table').textContent).toContain('Tie');
   });
 
@@ -227,14 +269,14 @@ describe('MarketComparison', () => {
       makeAnalysis({ id: 'chile-analysis', market: 'Chile', fileName: 'chile.csv', spend: 0, revenue: 80 }),
     ]} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect(await screen.findByTestId('overall-winner-reason')).toHaveProperty(
       'textContent',
       'Winner cannot be determined - ROI data missing',
     );
-    const cards = screen.getByRole('region', { name: 'Market performance cards' });
-    expect(cards.textContent).not.toContain('TOP ROI');
+    expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
     expect(screen.getByRole('table').textContent).toContain('N/A');
     expect(screen.getByRole('table').textContent).toContain('ROAS');
   });
@@ -245,15 +287,15 @@ describe('MarketComparison', () => {
       makeAnalysis({ id: 'chile-analysis', market: 'Chile', fileName: 'chile.csv' }),
     ]} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     const table = await screen.findByRole('table');
     expect(table.textContent).toContain('N/A - Missing clicks data');
     expect(table.textContent).toContain('Conversion Rate');
     expect(table.textContent).toContain('30.0%');
   });
 
-  it('shows date range and row count at the top plus date-range warning', async () => {
+  it('keeps date range in the winner summary and omits the removed card sections', async () => {
     render(<MarketComparison analyses={[
       { ...makeAnalysis(), dateRange: 'Jan 1 - Jan 7', rowsCount: 7 },
       {
@@ -263,12 +305,14 @@ describe('MarketComparison', () => {
       },
     ]} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     const winner = await screen.findByTestId('overall-winner');
     expect(winner.textContent).toContain('Jan 1 - Jan 7 · 7 rows');
     expect(winner.textContent).toContain('Jan 1 - Jan 30 · 30 rows');
     expect(winner.textContent).toContain('Date ranges differ, compare ratios instead of absolute Spend / Revenue');
+    expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
   });
 
   it('does not treat an empty dataset fingerprint as a duplicate', async () => {
@@ -283,8 +327,8 @@ describe('MarketComparison', () => {
       noData('empty-chile', 'Chile', 'chile.csv'),
     ]} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
     expect(await screen.findByTestId('overall-winner-reason')).toHaveProperty(
       'textContent',
       'Winner cannot be determined - ROI data missing',
@@ -292,31 +336,16 @@ describe('MarketComparison', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows best and worst campaign and channel for each selected analysis', async () => {
-    const china = makeAnalysis();
-    china.analysis = {
-      kpis: { total_spend: 100, total_revenue: 250, total_conversions: 12, total_clicks: 40, total_impressions: 400 },
-      campaign_breakdown: [
-        { campaign: 'Luxury Search', spend: 100, revenue: 400 },
-        { campaign: 'Broad Social', spend: 100, revenue: 80 },
-      ],
-      channel_breakdown: [
-        { channel: 'Search', spend: 100, revenue: 400 },
-        { channel: 'Social', spend: 100, revenue: 80 },
-      ],
-    };
+  it('removes per-analysis KPI and campaign summary cards while retaining the comparison table', async () => {
     render(<MarketComparison analyses={[
-      china,
+      makeAnalysis(),
       makeAnalysis({ id: 'chile-analysis', market: 'Chile', fileName: 'chile.csv' }),
     ]} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for China (china.csv)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select saved analysis for Chile (chile.csv)' }));
-    const section = await screen.findByRole('region', { name: /Best & Worst Campaign/ }).catch(() => null);
-    expect(section).toBeTruthy();
-    expect(document.body.textContent).toContain('Luxury Search (ROI 300.0%)');
-    expect(document.body.textContent).toContain('Broad Social (ROI -20.0%)');
-    expect(document.body.textContent).toContain('Search (ROI 300.0%)');
-    expect(document.body.textContent).toContain('Social (ROI -20.0%)');
+    selectSavedAnalysis(1, 'China', 'china.csv');
+    selectSavedAnalysis(2, 'Chile', 'chile.csv');
+    expect(await screen.findByRole('table')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Best & Worst Campaign / Channel' })).toBeNull();
   });
 });
