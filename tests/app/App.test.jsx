@@ -15,6 +15,7 @@ import {
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
   askQuestion: vi.fn(),
+  checkAiHealth: vi.fn(async () => ({ status: 'ok', ai_available: true })),
   getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
   deleteAnalysis: vi.fn(async () => ({ success: true })),
   getRecommendationStatuses: vi.fn(async () => ({ statuses: {} })),
@@ -149,6 +150,7 @@ describe('App recommendation decision persistence', () => {
     expect(await screen.findByRole('button', { name: 'Rejected' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to Insights' }));
+    await screen.findByText('AI connected');
     fireEvent.click(screen.getByRole('button', { name: 'Step 3 - Strategic Recommendations' }));
 
     expect(await screen.findByRole('button', { name: 'Approved' })).toBeTruthy();
@@ -235,6 +237,7 @@ describe('App recommendation decision persistence', () => {
       evidence: 'The analysis records $100 spend and $200 revenue for Google.',
     });
     render(<App />);
+    await screen.findByText('AI connected');
 
     fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
       target: { value: 'How did Google perform?' },
@@ -272,6 +275,7 @@ describe('App recommendation decision persistence', () => {
         answer: 'Spring Atelier is outperforming based on its campaign results.',
       });
     render(<App />);
+    await screen.findByText('AI connected');
 
     const chatInput = screen.getByPlaceholderText(/Ask AMIA about this analysis/);
     fireEvent.change(chatInput, { target: { value: 'Which campaign is best?' } });

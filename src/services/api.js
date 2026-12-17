@@ -2,6 +2,8 @@ import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const ANALYZE_REQUEST_TIMEOUT_MS = 90_000;
+const ASK_REQUEST_TIMEOUT_MS = 30_000;
+const AI_HEALTH_TIMEOUT_MS = 5_000;
 
 const client = axios.create({
   baseURL: API_BASE,
@@ -79,12 +81,23 @@ export async function askQuestion(question, { market, analysis, history, compare
     console.log('Ask request payload:', payload);
     const response = await client.post('/api/ask', JSON.stringify(payload), {
       headers: { 'Content-Type': 'application/json' },
+      timeout: ASK_REQUEST_TIMEOUT_MS,
     });
     console.log('Ask response:', response.data);
     return response.data;
   } catch (error) {
     console.error('Ask error:', error?.response?.data || error);
     throw new Error(getErrorMessage(error, 'AI unavailable'));
+  }
+}
+
+export async function checkAiHealth() {
+  try {
+    const response = await client.get('/health', { timeout: AI_HEALTH_TIMEOUT_MS });
+    return response.data;
+  } catch (error) {
+    console.error('AI health check error:', error?.response?.data || error);
+    throw new Error(getErrorMessage(error, 'AI health check failed.'));
   }
 }
 

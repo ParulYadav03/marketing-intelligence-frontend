@@ -89,6 +89,7 @@ export function parseInsightsCsv(csvText) {
     return [
       {
         date,
+        campaign: String(getField(row, 'campaign') || 'Unknown').trim(),
         channel: String(getField(row, 'channel') || 'Unknown').trim(),
         ...metrics,
         raw: row,
@@ -152,6 +153,7 @@ function summarizeRows(rows) {
 export function aggregateInsightsCsvRows(rows) {
   const byDate = new Map();
   const byChannel = new Map();
+  const byCampaign = new Map();
 
   rows.forEach((row) => {
     if (!byDate.has(row.date)) byDate.set(row.date, []);
@@ -159,6 +161,10 @@ export function aggregateInsightsCsvRows(rows) {
 
     if (!byChannel.has(row.channel)) byChannel.set(row.channel, []);
     byChannel.get(row.channel).push(row);
+
+    const campaign = row.campaign || 'Unknown';
+    if (!byCampaign.has(campaign)) byCampaign.set(campaign, []);
+    byCampaign.get(campaign).push(row);
   });
 
   const weeklyTrend = [...byDate.entries()]
@@ -168,6 +174,10 @@ export function aggregateInsightsCsvRows(rows) {
     channel,
     ...summarizeRows(channelRows),
   }));
+  const campaignData = [...byCampaign.entries()].map(([campaign, campaignRows]) => ({
+    campaign,
+    ...summarizeRows(campaignRows),
+  }));
   const totals = summarizeRows(rows);
   const bestChannel = [...channelData]
     .filter((channel) => Number.isFinite(channel.revenue))
@@ -176,6 +186,7 @@ export function aggregateInsightsCsvRows(rows) {
   return {
     weeklyTrend,
     channelData,
+    campaignData,
     bestChannel,
     kpis: {
       totalSpend: totals.spend,

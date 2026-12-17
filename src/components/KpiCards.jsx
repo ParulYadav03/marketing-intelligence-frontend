@@ -24,13 +24,7 @@ const cardConfig = [
   { key: 'totalSpend', label: 'Total Spend', format: formatMoney },
   { key: 'totalRevenue', label: 'Total Revenue', format: formatMoney },
   { key: 'roi', label: 'Overall ROI', format: formatPercentValue },
-  {
-    key: 'conversions',
-    comparisonKey: 'ctr',
-    label: 'Conversions / CTR',
-    format: (_, kpis) =>
-      `${formatCount(kpis?.conversions)} / ${formatPercentValue(kpis?.ctr)} CTR`,
-  },
+  { key: 'conversions', label: 'Conversions', format: formatCount },
 ];
 
 export default function KpiCards({ kpis, comparisons = {} }) {

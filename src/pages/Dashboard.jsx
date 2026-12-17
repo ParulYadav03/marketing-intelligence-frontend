@@ -30,6 +30,7 @@ import { clearApiFingerprintCache } from '../utils/apiCache';
 import {
   analyzeFile,
   askQuestion,
+  checkAiHealth,
   deleteAnalysis,
   generateMarketIcpProfile,
   getAnalysisHistory,
@@ -236,6 +237,14 @@ function normalizeInsights(payload) {
     src.channel_data ??
     src.channels ??
     [];
+  const campaignSource =
+    src.campaign_breakdown ??
+    src.campaignBreakdown ??
+    src.campaignData ??
+    src.campaign_data ??
+    src.top_campaigns ??
+    src.topCampaigns ??
+    [];
 
   const channelData = Array.isArray(channelSource)
     ? channelSource.map((item) => ({
@@ -246,6 +255,24 @@ function normalizeInsights(payload) {
         roi: numericOrNull(item.roi),
         clicks: numericOrNull(item.clicks, item.total_clicks),
       }))
+    : [];
+  const campaignData = Array.isArray(campaignSource)
+    ? campaignSource.map((item) => {
+        const spend = numericOrNull(item.spend, item.total_spend);
+        const revenue = numericOrNull(item.revenue, item.total_revenue);
+        const roi = numericOrNull(item.roi);
+        return {
+          campaign: item.campaign ?? item.campaign_name ?? item.campaignName ?? item.name ?? 'Unknown',
+          spend,
+          revenue,
+          conversions: numericOrNull(item.conversions, item.total_conversions),
+          roi:
+            roi ??
+            (spend !== null && revenue !== null && spend !== 0
+              ? ((revenue - spend) / spend) * 100
+              : null),
+        };
+      })
     : [];
 
   const trendSource = src.weeklyTrend ?? src.weekly_trend ?? src.trend ?? src.daily_trend ?? [];
@@ -304,6 +331,7 @@ function normalizeInsights(payload) {
   return {
     kpis,
     channelData,
+    campaignData,
     weeklyTrend,
     bestChannel: src.bestChannel ?? src.best_channel ?? derivedBest,
   };
@@ -379,6 +407,38 @@ function validateMarketIcpResponse(payload) {
   return payload;
 }
 
+function addNumericEvidence(value, allowedNumbers) {
+  if (typeof value === 'number') {
+    if (Number.isFinite(value)) allowedNumbers.add(String(value));
+    return;
+  }
+  if (typeof value === 'string') {
+    const tokens = value.match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g) || [];
+    tokens.forEach((token) => {
+      const number = Number(token.replace(/[,%]/g, ''));
+      if (Number.isFinite(number)) allowedNumbers.add(String(number));
+    });
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item) => addNumericEvidence(item, allowedNumbers));
+    return;
+  }
+  if (value && typeof value === 'object') {
+    Object.values(value).forEach((item) => addNumericEvidence(item, allowedNumbers));
+  }
+}
+
+function hasUngroundedNumbers(answer, evidence) {
+  const allowedNumbers = new Set();
+  addNumericEvidence(evidence, allowedNumbers);
+  const answerNumbers = String(answer).match(/[-+]?\d[\d,]*(?:\.\d+)?%?/g) || [];
+  return answerNumbers.some((token) => {
+    const number = Number(token.replace(/[,%]/g, ''));
+    return !Number.isFinite(number) || !allowedNumbers.has(String(number));
+  });
+}
+
 function formatDateRangeLabel(range) {
   if (!range?.start || !range?.end) return '';
   return getDateRange([range.start, range.end])?.label ?? '';
@@ -440,12 +500,14 @@ export default function Dashboard({
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatOpen, setChatOpen] = useState(true);
+  const [aiHealthStatus, setAiHealthStatus] = useState('checking');
   const [comparisonChatAnalysis, setComparisonChatAnalysis] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyRef = useRef(null);
   const askAiRef = useRef(null);
   const activeDatasetRequestIdRef = useRef(0);
   const analysisRequestInFlightRef = useRef(false);
+  const chatRequestInFlightRef = useRef(false);
   const [analysisHistory, setAnalysisHistory] = useState(() => {
     const items = getStoredHistory();
     return items.map((item) => {
@@ -576,22 +638,34 @@ export default function Dashboard({
   const [marketIcpError, setMarketIcpError] = useState('');
   const [restoring, setRestoring] = useState(false);
 
-  const handleAskAi = async (questionOverride, analysisOverride) => {
+  const handleAskAi = async (questionOverride, analysisOverride, isRetry = false) => {
     const question = String(questionOverride ?? chatInput).trim();
-    if (!question || chatLoading) return;
+    if (
+      !question ||
+      chatLoading ||
+      chatRequestInFlightRef.current ||
+      (routeStep === 2 && (aiHealthStatus !== 'available' || !hasSelectedMarketAnalysis))
+    ) return;
 
-    const userMessage = { role: 'user', content: question };
-    const nextMessages = [...chatMessages, userMessage];
-    setChatMessages(nextMessages);
+    if (!isRetry) {
+      setChatMessages((previous) => [...previous, { role: 'user', content: question }]);
+    }
     setChatInput('');
     setChatError('');
     setChatLoading(true);
+    chatRequestInFlightRef.current = true;
+    let retryAnalysis = analysisOverride;
 
     try {
-      const analysis = analysisOverride || analysisRaw || { insights, kpis: filteredKpis, market: selectedMarket };
+      const analysis =
+        analysisOverride ||
+        (routeStep === 2 ? selectedMarketAnalysis : analysisRaw) ||
+        { insights, kpis: filteredKpis, market: selectedMarket };
+      retryAnalysis = analysis;
       const history = chatMessages
         .filter((message) =>
           (message.role === 'user' || message.role === 'assistant') &&
+          !message.isError &&
           typeof message.content === 'string' &&
           message.content.trim(),
         )
@@ -626,7 +700,7 @@ export default function Dashboard({
       if (typeof response === 'string') {
         answer = response;
       } else if (response?.answer || response?.response || response?.message) {
-        answer = response.answer || response.response || response.message;
+        answer = String(response.answer || response.response || response.message);
         const evidence = response.evidence || response.reason;
         const nextAction = response.next_action || response.nextAction || response.action;
         if (evidence && !String(answer).includes(evidence)) {
@@ -643,15 +717,49 @@ export default function Dashboard({
         answer = JSON.stringify(response, null, 2);
       }
 
+      if (!String(answer || '').trim()) {
+        throw new Error('AI returned an empty answer.');
+      }
+
+      const numericEvidence = routeStep === 2
+        ? {
+            kpis: filteredKpis,
+            channels: filteredChannelData,
+            campaigns: filteredCampaignData,
+            trend: filteredTrend,
+            rows: filteredCsvRows.map((row) => row.raw),
+          }
+        : analysis;
+      if (routeStep === 2 && hasUngroundedNumbers(answer, numericEvidence)) {
+        setChatMessages((previous) => [
+          ...previous,
+          {
+            role: 'assistant',
+            content: 'I could not verify the numbers in that response against the supplied analysis. Please retry.',
+            isError: true,
+            retryQuestion: question,
+            retryAnalysis,
+          },
+        ]);
+        return;
+      }
+
       setChatMessages((prev) => [...prev, { role: 'assistant', content: answer }]);
     } catch (error) {
       console.error('Ask AI failed:', error);
-      setChatError('AI unavailable');
+      if (routeStep !== 2) setChatError('Something went wrong, please retry');
       setChatMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: 'AI unavailable', isError: true },
+        {
+          role: 'assistant',
+          content: 'Something went wrong, please retry',
+          isError: true,
+          retryQuestion: question,
+          retryAnalysis,
+        },
       ]);
     } finally {
+      chatRequestInFlightRef.current = false;
       setChatLoading(false);
     }
   };
@@ -661,6 +769,32 @@ export default function Dashboard({
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
   const recommendationsMarket = selectedMarket || analysisRaw?.market;
   const uploadNotice = selectedFile ? '' : datasetNotice || location.state?.notice || '';
+
+  useEffect(() => {
+    if (activeStep !== 2) return undefined;
+
+    let cancelled = false;
+    setAiHealthStatus('checking');
+    checkAiHealth()
+      .then((health) => {
+        if (cancelled) return;
+        if (health?.status === 'ok' && health?.ai_available === true) {
+          setAiHealthStatus('available');
+        } else {
+          console.warn('AI unavailable: backend health check reports the service is not configured.');
+          setAiHealthStatus('unavailable');
+        }
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.warn('AI unavailable: backend health check failed.', error);
+        setAiHealthStatus('unavailable');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStep]);
 
   const completedSteps = useMemo(() => {
     const done = [];
@@ -1093,12 +1227,29 @@ export default function Dashboard({
       getMarketKey(entry.market || entry.analysis?.market) === selectedMarketKey &&
       isValidAnalysis(entry.analysis),
   );
+  const selectedMarketAnalysis = currentAnalysisMatchesMarket
+    ? analysisRaw
+    : savedMarketAnalysis?.analysis || null;
+  const hasSelectedMarketAnalysis = Boolean(isValidAnalysis(selectedMarketAnalysis));
+  const selectedMarketInsights = currentAnalysisMatchesMarket
+    ? displayInsights
+    : savedMarketAnalysis
+      ? normalizeInsights(savedMarketAnalysis.analysis)
+      : normalizeInsights({});
+  const selectedMarketKeyRef = useRef(selectedMarketKey);
+  useEffect(() => {
+    if (selectedMarketKeyRef.current === selectedMarketKey) return;
+    selectedMarketKeyRef.current = selectedMarketKey;
+    setSelectedDateRange(null);
+    setDraftDateRange({ start: '', end: '' });
+    setDateRangeError('');
+  }, [selectedMarketKey]);
   const simulatorInsights = !hasAnalysis
     ? null
     : currentAnalysisMatchesMarket
       ? displayInsights
       : savedMarketAnalysis
-        ? normalizeInsights(savedMarketAnalysis.analysis)
+        ? selectedMarketInsights
         : null;
   const simulatorData = simulatorInsights
     ? {
@@ -1168,13 +1319,17 @@ export default function Dashboard({
 
   const parsedCsv = useMemo(() => parseInsightsCsv(fileContent), [fileContent]);
   const hasCsvContent = Boolean(fileContent.trim());
-  const useCsvData = hasCsvContent && !parsedCsv.error && parsedCsv.rows.length > 0;
+  const useCsvData =
+    currentAnalysisMatchesMarket &&
+    hasCsvContent &&
+    !parsedCsv.error &&
+    parsedCsv.rows.length > 0;
   const availableDates = useMemo(() => {
     const sourceDates = useCsvData
       ? parsedCsv.rows.map((row) => row.date)
-      : displayInsights.weeklyTrend.map((point) => point.date);
+      : selectedMarketInsights.weeklyTrend.map((point) => point.date);
     return [...new Set(sourceDates.map(normalizeDateValue).filter(Boolean))].sort();
-  }, [displayInsights.weeklyTrend, parsedCsv.rows, useCsvData]);
+  }, [parsedCsv.rows, selectedMarketInsights.weeklyTrend, useCsvData]);
   const defaultDateRange = useMemo(
     () => ({
       start: availableDates[0] ?? '',
@@ -1198,15 +1353,20 @@ export default function Dashboard({
   );
   const filteredTrend = useCsvData
     ? aggregatedCsvInsights.weeklyTrend
-    : filterByDateRange(displayInsights.weeklyTrend, activeDateRange);
+    : filterByDateRange(selectedMarketInsights.weeklyTrend, activeDateRange);
+  const filteredCampaignData = useCsvData
+    ? aggregatedCsvInsights.campaignData
+    : isFullDateRange
+      ? selectedMarketInsights.campaignData
+      : [];
   const filteredChannelData = useCsvData
     ? aggregatedCsvInsights.channelData
     : isFullDateRange
-      ? displayInsights.channelData
+      ? selectedMarketInsights.channelData
       : [];
   const filteredKpis = useCsvData
     ? aggregatedCsvInsights.kpis
-    : summarizeTrend(filteredTrend, isFullDateRange ? displayInsights.kpis : null);
+    : summarizeTrend(filteredTrend, isFullDateRange ? selectedMarketInsights.kpis : null);
   const comparisonDeltas = getPeriodComparisons(filteredTrend);
   const channelEmptyMessage =
     !useCsvData && !isFullDateRange
@@ -1989,7 +2149,7 @@ export default function Dashboard({
               <div className={`grid min-w-0 items-stretch gap-3.5 ${chatOpen ? 'xl:grid-cols-[minmax(0,356px)_minmax(0,1fr)]' : 'grid-cols-1'}`}>
                 <ChartsSection
                   channelData={filteredChannelData}
-                  weeklyTrend={filteredTrend}
+                  campaignData={filteredCampaignData}
                   channelEmptyMessage={channelEmptyMessage}
                   compact={chatOpen}
                 />
@@ -2009,9 +2169,20 @@ export default function Dashboard({
                         </h2>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-md border border-[#E6E2D9] bg-[#F8F7F4] px-2 py-1 text-[9px] font-medium text-[#454943]">
-                          <span className="text-[#315D4A]">✓</span>
-                          Evidence Grounded · Gemini 3.5 Flash Lite
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[9px] font-medium ${
+                            aiHealthStatus === 'available'
+                              ? 'border-[#D5E5D9] bg-[#F1F7F2] text-[#315D4A]'
+                              : aiHealthStatus === 'checking'
+                                ? 'border-[#E6E2D9] bg-[#F8F7F4] text-[#686D67]'
+                                : 'border-[#F0D8D5] bg-[#FCF2F1] text-[#A33D36]'
+                          }`}
+                        >
+                          {aiHealthStatus === 'checking'
+                            ? 'Checking AI...'
+                            : aiHealthStatus === 'available'
+                              ? 'AI connected'
+                              : 'AI unavailable'}
                         </span>
                         <button
                           type="button"
@@ -2029,7 +2200,9 @@ export default function Dashboard({
                     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#FDFCFA] px-3.5 py-3">
                       {chatMessages.length === 0 && !chatLoading && (
                         <div className="rounded-lg border border-dashed border-[#E3E0D9] bg-white px-3.5 py-3 text-[12px] leading-5 text-[#686D67]">
-                          Ask AMIA about this analysis for {selectedMarket}. Answers use the figures in your uploaded campaign data.
+                          {hasSelectedMarketAnalysis
+                            ? `Ask AMIA about this analysis for ${selectedMarket}. Answers use the figures in your uploaded campaign data.`
+                            : `No saved analysis is available for ${selectedMarket}. Select a market with an analysis to use Ask AMIA.`}
                         </div>
                       )}
 
@@ -2049,6 +2222,16 @@ export default function Dashboard({
                           ) : (
                             <div className="whitespace-pre-wrap">{msg.content}</div>
                           )}
+                          {msg.isError && msg.retryQuestion && (
+                            <button
+                              type="button"
+                              onClick={() => handleAskAi(msg.retryQuestion, msg.retryAnalysis, true)}
+                              disabled={chatLoading || aiHealthStatus !== 'available' || !hasSelectedMarketAnalysis}
+                              className="mt-2 rounded-md border border-current px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              Retry
+                            </button>
+                          )}
                         </div>
                       ))}
 
@@ -2056,6 +2239,11 @@ export default function Dashboard({
                         <div role="status" className="rounded-lg border border-[#E8E5DF] bg-white px-3 py-2.5 text-[11px] text-[#686D67]">
                           AMIA is thinking…
                         </div>
+                      )}
+                      {aiHealthStatus === 'unavailable' && (
+                        <p role="alert" className="rounded-lg border border-[#F0D8D5] bg-[#FCF2F1] px-3 py-2 text-[11px] text-[#A33D36]">
+                          AI is currently unavailable. KPIs and charts are still available.
+                        </p>
                       )}
                     </div>
 
@@ -2070,7 +2258,11 @@ export default function Dashboard({
                             key={suggestion}
                             type="button"
                             onClick={() => handleAskAi(suggestion)}
-                            disabled={chatLoading}
+                            disabled={
+                              chatLoading ||
+                              aiHealthStatus !== 'available' ||
+                              !hasSelectedMarketAnalysis
+                            }
                             className="inline-flex items-center gap-1 rounded-full border border-[#E4E0D7] bg-white px-2 py-1 text-[9px] leading-3 text-[#343832] transition-colors hover:bg-[#F7F5F0] disabled:opacity-60"
                           >
                             <Sparkles size={10} className="text-[#B9975B]" />
@@ -2078,7 +2270,7 @@ export default function Dashboard({
                           </button>
                         ))}
                       </div>
-                      {chatError && !chatLoading && (
+                      {chatError && activeStep !== 2 && !chatLoading && (
                         <p role="alert" className="mb-2 text-[11px] text-error">{chatError}</p>
                       )}
                       <div className="flex items-center gap-2">
@@ -2094,12 +2286,21 @@ export default function Dashboard({
                           }}
                           placeholder="Ask AMIA about this analysis (e.g., compare channel ROI)..."
                           className="h-9 min-w-0 flex-1 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] text-[#30332F] outline-none focus:border-[#173F35]"
-                          disabled={chatLoading}
+                          disabled={
+                            chatLoading ||
+                            aiHealthStatus !== 'available' ||
+                            !hasSelectedMarketAnalysis
+                          }
                         />
                         <button
                           type="button"
                           onClick={() => handleAskAi()}
-                          disabled={chatLoading || !chatInput.trim()}
+                          disabled={
+                            chatLoading ||
+                            aiHealthStatus !== 'available' ||
+                            !hasSelectedMarketAnalysis ||
+                            !chatInput.trim()
+                          }
                           className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#123B30] px-3 text-[10px] font-medium text-white transition-colors hover:bg-[#1B4D3E] disabled:cursor-not-allowed disabled:opacity-55"
                         >
                           {chatLoading ? 'Thinking…' : 'Send Message'}
@@ -2111,18 +2312,16 @@ export default function Dashboard({
                 )}
               </div>
 
-              {!chatOpen && (
-                <div className="flex justify-end border-t border-[#E7E4DE] pt-3">
-                  <button
-                    type="button"
-                    className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#123B30] px-4 text-[12px] font-medium text-white shadow-sm transition-colors hover:bg-[#1B4D3E]"
-                    onClick={() => navigate('/recommendations')}
-                  >
-                    Proceed to Recommendations
-                    <ArrowRight size={16} className="text-[#D5BE8A]" />
-                  </button>
-                </div>
-              )}
+              <div className="flex justify-end border-t border-[#E7E4DE] pt-3">
+                <button
+                  type="button"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#123B30] px-4 text-[12px] font-medium text-white shadow-sm transition-colors hover:bg-[#1B4D3E]"
+                  onClick={() => navigate('/recommendations')}
+                >
+                  Proceed to Recommendations
+                  <ArrowRight size={16} className="text-[#D5BE8A]" />
+                </button>
+              </div>
             </>
           )}
         </div>

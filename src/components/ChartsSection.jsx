@@ -2,15 +2,13 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Line,
-  LineChart,
   LabelList,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { formatChartDate, formatCurrency } from '../utils/formatters';
+import { formatCurrency } from '../utils/formatters';
 
 const axisTick = { fill: '#666862', fontSize: 11 };
 const gridStroke = '#E8E5DD';
@@ -20,6 +18,11 @@ function formatAxisMoney(value) {
   if (!Number.isFinite(amount)) return '';
   if (Math.abs(amount) >= 10000) return `$${(amount / 1000).toLocaleString()}k`;
   return `$${amount.toLocaleString()}`;
+}
+
+function formatAxisPercent(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? `${amount.toFixed(1)}%` : '';
 }
 
 function ChartCard({ title, legend, hasData, emptyMessage, takeaway, compact, children }) {
@@ -57,13 +60,17 @@ function formatChannelNames(channels) {
 
 export default function ChartsSection({
   channelData,
-  weeklyTrend,
+  campaignData = [],
   channelEmptyMessage = 'No channel revenue data is available for this analysis.',
   compact = false,
 }) {
   const channelsWithRevenue = channelData.filter((channel) => Number.isFinite(channel.revenue));
-  const highestRevenue = Math.max(...channelsWithRevenue.map((channel) => channel.revenue));
-  const lowestRevenue = Math.min(...channelsWithRevenue.map((channel) => channel.revenue));
+  const highestRevenue = channelsWithRevenue.length
+    ? Math.max(...channelsWithRevenue.map((channel) => channel.revenue))
+    : null;
+  const lowestRevenue = channelsWithRevenue.length
+    ? Math.min(...channelsWithRevenue.map((channel) => channel.revenue))
+    : null;
   const highestChannels = channelsWithRevenue
     .filter((channel) => channel.revenue === highestRevenue)
     .map((channel) => channel.channel);
@@ -82,37 +89,36 @@ export default function ChartsSection({
             } revenue (${formatCurrency(highestRevenue)}); ${formatChannelNames(lowestChannels)} ${
               lowestChannels.length > 1 ? 'tied for the lowest' : 'had the lowest'
             } (${formatCurrency(lowestRevenue)}).`;
-  const trendWithValues = weeklyTrend.filter(
-    (point) => Number.isFinite(point.spend) && Number.isFinite(point.revenue),
-  );
-  const totalSpend = trendWithValues.reduce((total, point) => total + point.spend, 0);
-  const totalRevenue = trendWithValues.reduce((total, point) => total + point.revenue, 0);
-  const revenueAfterSpend = totalRevenue - totalSpend;
-  const trendTakeaway =
-    trendWithValues.length === 0
-      ? 'There is not enough dated spend and revenue data to compare these metrics.'
-      : revenueAfterSpend > 0
-        ? `Revenue exceeded spend by ${formatCurrency(revenueAfterSpend)} across ${trendWithValues.length} recorded days with both metrics.`
-        : revenueAfterSpend < 0
-          ? `Spend exceeded revenue by ${formatCurrency(Math.abs(revenueAfterSpend))} across ${trendWithValues.length} recorded days with both metrics.`
-          : `Revenue matched spend across ${trendWithValues.length} recorded days with both metrics.`;
-  const legend = (
-    <div className="flex shrink-0 items-center gap-3 text-[10px] text-[#5E625D]">
-      <span className="inline-flex items-center gap-1.5">
-        <span className="h-2 w-2 rounded-full bg-primary" />
-        Revenue
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="h-2 w-2 rounded-full bg-accent" />
-        Spend
-      </span>
-    </div>
-  );
+  const campaignsWithRoi = campaignData.filter((campaign) => Number.isFinite(campaign.roi));
+  const highestCampaignRoi = campaignsWithRoi.length
+    ? Math.max(...campaignsWithRoi.map((campaign) => campaign.roi))
+    : null;
+  const lowestCampaignRoi = campaignsWithRoi.length
+    ? Math.min(...campaignsWithRoi.map((campaign) => campaign.roi))
+    : null;
+  const highestRoiCampaigns = campaignsWithRoi
+    .filter((campaign) => campaign.roi === highestCampaignRoi)
+    .map((campaign) => campaign.campaign);
+  const lowestRoiCampaigns = campaignsWithRoi
+    .filter((campaign) => campaign.roi === lowestCampaignRoi)
+    .map((campaign) => campaign.campaign);
+  const campaignTakeaway =
+    campaignsWithRoi.length === 0
+      ? 'There is not enough campaign spend and revenue data to calculate ROI.'
+      : campaignsWithRoi.length === 1
+        ? `${campaignsWithRoi[0].campaign} recorded ${formatAxisPercent(highestCampaignRoi)} ROI; no other campaign data is available for comparison.`
+        : highestCampaignRoi === lowestCampaignRoi
+          ? `ROI was tied at ${formatAxisPercent(highestCampaignRoi)} across all ${campaignsWithRoi.length} campaigns.`
+          : `${formatChannelNames(highestRoiCampaigns)} ${
+              highestRoiCampaigns.length > 1 ? 'tied for the highest' : 'had the highest'
+            } ROI (${formatAxisPercent(highestCampaignRoi)}); ${formatChannelNames(lowestRoiCampaigns)} ${
+              lowestRoiCampaigns.length > 1 ? 'tied for the lowest' : 'had the lowest'
+            } (${formatAxisPercent(lowestCampaignRoi)}).`;
 
   return (
     <section className={`grid min-w-0 gap-4 ${compact ? 'xl:grid-cols-1' : 'xl:grid-cols-2'}`}>
       <ChartCard
-        title="Revenue by Channel"
+        title="Channel Performance"
         hasData={channelData.some((channel) => Number.isFinite(channel.revenue))}
         emptyMessage={channelEmptyMessage}
         takeaway={channelTakeaway}
@@ -151,59 +157,46 @@ export default function ChartsSection({
       </ChartCard>
 
       <ChartCard
-        title="Spend vs Revenue"
-        legend={legend}
-        hasData={trendWithValues.length > 0}
-        emptyMessage="No dated spend and revenue data is available for this analysis."
-        takeaway={trendTakeaway}
+        title="Campaign ROI Breakdown"
+        hasData={campaignsWithRoi.length > 0}
+        emptyMessage="No campaign ROI data is available for this analysis."
+        takeaway={campaignTakeaway}
         compact={compact}
       >
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={weeklyTrend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+          <BarChart data={campaignData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
             <CartesianGrid stroke={gridStroke} strokeDasharray="4 4" vertical={false} />
             <XAxis
-              dataKey="date"
+              dataKey="campaign"
               tick={axisTick}
               axisLine={false}
               tickLine={false}
-              tickFormatter={formatChartDate}
               interval="preserveStartEnd"
             />
             <YAxis
               tick={axisTick}
               axisLine={false}
               tickLine={false}
-              tickFormatter={formatAxisMoney}
+              tickFormatter={formatAxisPercent}
               width={56}
             />
             <Tooltip
-              labelFormatter={formatChartDate}
-              formatter={(value, name) => [formatCurrency(value), name]}
+              formatter={(value) => [`${Number(value).toFixed(2)}%`, 'ROI']}
               contentStyle={{
                 borderRadius: '12px',
                 border: '1px solid #E8E5DD',
                 boxShadow: '0 8px 20px rgba(28,36,32,0.06)',
               }}
             />
-            <Line
-              type="monotone"
-              dataKey="spend"
-              stroke="#C2A878"
-              strokeWidth={3}
-              dot={{ r: 3, fill: '#C2A878' }}
-              activeDot={{ r: 5 }}
-              name="Spend"
-            />
-            <Line
-              type="monotone"
-              dataKey="revenue"
-              stroke="#173F35"
-              strokeWidth={3}
-              dot={{ r: 3, fill: '#173F35' }}
-              activeDot={{ r: 5 }}
-              name="Revenue"
-            />
-          </LineChart>
+            <Bar dataKey="roi" fill="#173F35" radius={[5, 5, 0, 0]} maxBarSize={56} name="ROI">
+              <LabelList
+                dataKey="roi"
+                position="top"
+                formatter={formatAxisPercent}
+                style={{ fill: '#1C1C1C', fontSize: 10, fontWeight: 600 }}
+              />
+            </Bar>
+          </BarChart>
         </ResponsiveContainer>
       </ChartCard>
     </section>

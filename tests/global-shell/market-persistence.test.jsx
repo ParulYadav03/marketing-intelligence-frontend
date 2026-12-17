@@ -9,6 +9,7 @@ vi.mock('../../src/services/api', async (importOriginal) => {
     ...actual,
     analyzeFile: vi.fn(async () => ({ kpis: { total_spend: 100, total_revenue: 200 }, channel_breakdown: [] })),
     askQuestion: vi.fn(async () => ({ answer: 'ok' })),
+    checkAiHealth: vi.fn(async () => ({ status: 'ok', ai_available: true })),
     getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
     getRecommendations: vi.fn(async () => ({ recommendations: [], summary: {} })),
     getSampleInsights: vi.fn(async () => ({ kpis: { total_spend: 100, total_revenue: 200 }, channel_breakdown: [] })),

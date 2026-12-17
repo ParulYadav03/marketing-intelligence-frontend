@@ -1,18 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, deleteRequest } = vi.hoisted(() => ({
+const { get, post, deleteRequest } = vi.hoisted(() => ({
+  get: vi.fn(),
   post: vi.fn(),
   deleteRequest: vi.fn(),
 }));
 
 vi.mock('axios', () => ({
   default: {
-    create: vi.fn(() => ({ post, delete: deleteRequest })),
+    create: vi.fn(() => ({ get, post, delete: deleteRequest })),
   },
 }));
 
 import {
   askQuestion,
+  checkAiHealth,
   deleteAnalysis,
   generateMarketIcpProfile,
   getRecommendations,
@@ -20,10 +22,18 @@ import {
 
 describe('askQuestion API contract', () => {
   beforeEach(() => {
+    get.mockReset();
+    get.mockResolvedValue({ data: { status: 'ok', ai_available: true } });
     post.mockReset();
     post.mockResolvedValue({ data: { answer: 'Campaign performance summary.' } });
     deleteRequest.mockReset();
     deleteRequest.mockResolvedValue({ data: { success: true } });
+  });
+
+  it('checks backend AI readiness with a bounded timeout', async () => {
+    await expect(checkAiHealth()).resolves.toEqual({ status: 'ok', ai_available: true });
+
+    expect(get).toHaveBeenCalledWith('/health', { timeout: 5000 });
   });
 
   it('sends analysis under the backend-supported field name', async () => {
@@ -49,6 +59,7 @@ describe('askQuestion API contract', () => {
     });
     expect(JSON.parse(requestBody)).not.toHaveProperty('context');
     expect(config.headers['Content-Type']).toBe('application/json');
+    expect(config.timeout).toBe(30000);
   });
 
   it('deletes a saved analysis through the backend endpoint', async () => {

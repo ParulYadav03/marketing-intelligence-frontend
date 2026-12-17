@@ -7,6 +7,7 @@ import { analyzeFile } from '../../src/services/api';
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
   askQuestion: vi.fn(),
+  checkAiHealth: vi.fn(async () => ({ status: 'ok', ai_available: true })),
   deleteAnalysis: vi.fn(async () => ({ success: true })),
   generateMarketIcpProfile: vi.fn(async () => ({ icp: null })),
   getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),

@@ -6,6 +6,11 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import Dashboard from '../../src/pages/Dashboard';
 import { getLatestAnalysisFromDb } from '../../src/services/supabaseDb';
 
+vi.mock('../../src/services/api', async (importOriginal) => ({
+  ...await importOriginal(),
+  checkAiHealth: vi.fn(async () => ({ status: 'ok', ai_available: true })),
+}));
+
 vi.mock('../../src/services/supabase', () => ({
   isSupabaseConfigured: true,
   supabase: null,
