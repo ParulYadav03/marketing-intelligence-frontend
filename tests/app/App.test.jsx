@@ -127,7 +127,7 @@ describe('App recommendation decision persistence', () => {
     deleteAnalysis.mockReset();
     deleteAnalysis.mockResolvedValue({ success: true });
     getRecommendations.mockClear();
-    askQuestion.mockClear();
+    askQuestion.mockReset();
     getRecommendationStatuses.mockReset();
     getRecommendationStatuses.mockResolvedValue({ statuses: {} });
     saveRecommendationStatus.mockReset();
@@ -347,16 +347,31 @@ describe('App recommendation decision persistence', () => {
       channel_breakdown: [{ channel: 'Google', spend: 100, revenue: 200 }],
       recommendations: [],
     };
+    const secondAnalysis = {
+      client_analysis_id: 'comparison-analysis-chile',
+      market: 'Chile',
+      kpis: { total_spend: 50, total_revenue: 125, roi: 150 },
+      channel_breakdown: [{ channel: 'Search', spend: 50, revenue: 125 }],
+      recommendations: [],
+    };
     localStorage.setItem('analysisHistory:demo-user', JSON.stringify([{
       id: 'comparison-analysis',
       market: 'China',
       fileName: 'china.csv',
       createdAt: '2026-12-16T10:00:00Z',
       analysis: savedAnalysis,
+    }, {
+      id: 'comparison-analysis-chile',
+      market: 'Chile',
+      fileName: 'chile.csv',
+      createdAt: '2026-12-15T10:00:00Z',
+      analysis: secondAnalysis,
     }]));
     window.history.replaceState({}, '', '/market-comparison');
     render(<App />);
 
+    (await screen.findAllByRole('button', { name: /Select saved analysis for/ }))
+      .forEach((button) => fireEvent.click(button));
     fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
 
     expect(await screen.findByRole('heading', { name: 'Market Comparison' })).toBeTruthy();
@@ -372,20 +387,37 @@ describe('App recommendation decision persistence', () => {
       channel_breakdown: [{ channel: 'Google', spend: 100, revenue: 200 }],
       recommendations: [],
     };
+    const secondAnalysis = {
+      client_analysis_id: 'comparison-analysis-chile',
+      market: 'Chile',
+      kpis: { total_spend: 50, total_revenue: 125, roi: 150 },
+      channel_breakdown: [{ channel: 'Search', spend: 50, revenue: 125 }],
+      recommendations: [],
+    };
     localStorage.setItem('analysisHistory:demo-user', JSON.stringify([{
       id: 'comparison-analysis',
       market: 'China',
       fileName: 'china.csv',
       createdAt: '2026-12-16T10:00:00Z',
       analysis: savedAnalysis,
+    }, {
+      id: 'comparison-analysis-chile',
+      market: 'Chile',
+      fileName: 'chile.csv',
+      createdAt: '2026-12-15T10:00:00Z',
+      analysis: secondAnalysis,
     }]));
     window.history.replaceState({}, '', '/market-comparison');
     askQuestion.mockResolvedValueOnce({
+      answer: 'China and Chile show different campaign outcomes.',
+    }).mockResolvedValueOnce({
       answer: 'Google returned twice the spend.',
       evidence: 'Revenue was $200 from $100 in spend.',
     });
     render(<App />);
 
+    (await screen.findAllByRole('button', { name: /Select saved analysis for/ }))
+      .forEach((button) => fireEvent.click(button));
     fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
     fireEvent.change(await screen.findByPlaceholderText(/Ask AMIA about these recommendations/), {
       target: { value: 'How did Google perform?' },
@@ -420,6 +452,7 @@ describe('App recommendation decision persistence', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
 
+    expect(askQuestion).toHaveBeenCalled();
     expect(await screen.findByText(/Search generated \$200 from \$100 in spend/)).toBeTruthy();
     expect(askQuestion).toHaveBeenCalledWith(
       'Why should we scale Search?',
@@ -515,11 +548,7 @@ describe('App recommendation decision persistence', () => {
       if (historyRequest) await historyRequest;
     });
     fireEvent.click(screen.getByRole('button', { name: 'Delete analysis first.csv' }));
-    expect(
-      await screen.findByText(
-        'Delete this analysis? This will also delete its decisions. This cannot be undone.',
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByText(/Are you sure\?/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }));
 
     expect(await screen.findByText('Deleting...')).toBeTruthy();

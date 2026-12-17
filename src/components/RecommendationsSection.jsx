@@ -25,7 +25,7 @@
   UsersRound,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { toCsvString } from '../utils/csvExport';
 import AmiaChatPanel from './AmiaChatPanel';
 
@@ -142,12 +142,12 @@ function safeRecommendationText(value, evidence) {
   return hasUngroundedNumbers(value, evidence) ? '' : value;
 }
 
-function getGroundedNumbers(kpis, channelData) {
+function getGroundedNumbers(kpis, channelData, campaignData) {
   const allowedNumbers = new Set();
-  addNumericEvidence([kpis, channelData], allowedNumbers);
-  channelData.forEach((channel) => {
-    const spend = getNumericValue(channel.spend);
-    const revenue = getNumericValue(channel.revenue);
+  addNumericEvidence([kpis, channelData, campaignData], allowedNumbers);
+  [...channelData, ...campaignData].forEach((item) => {
+    const spend = getNumericValue(item.spend);
+    const revenue = getNumericValue(item.revenue);
     if (spend !== null && spend > 0 && revenue !== null) {
       allowedNumbers.add(String(((revenue - spend) / spend) * 100));
       allowedNumbers.add(String(revenue - spend));
@@ -338,7 +338,9 @@ function BudgetSimulator({ market, simulatorData }) {
 
 export default function RecommendationsSection({
   recommendations = [],
+  hasFilteredDuplicates = false,
   channelData = [],
+  campaignData = [],
   market = '',
   marketIcpData = null,
   marketIcpLoading = false,
@@ -372,9 +374,11 @@ export default function RecommendationsSection({
   const [exportError, setExportError] = useState('');
   const [statusSaveError, setStatusSaveError] = useState('');
   const [savingStatuses, setSavingStatuses] = useState({});
+  const [approvingAll, setApprovingAll] = useState(false);
   const [historySaved, setHistorySaved] = useState(false);
   const [savingHistory, setSavingHistory] = useState(false);
   const [historySaveError, setHistorySaveError] = useState('');
+  const decisionSaveInFlightRef = useRef(new Set());
   const [strategyToolOpen, setStrategyToolOpen] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 1024,
   );
@@ -410,10 +414,11 @@ export default function RecommendationsSection({
 
   const handleStatusChange = async (rec, status, index = 0) => {
     const recId = getRecommendationId(rec, index);
-    if (!recId || loading || savingStatuses[recId]) return;
+    if (!recId || loading || decisionSaveInFlightRef.current.has(recId)) return;
     const current = normalizeStatus(statuses[recId]);
     if (current === status) return;
-    setSavingStatuses((previous) => ({ ...previous, [recId]: true }));
+    decisionSaveInFlightRef.current.add(recId);
+    setSavingStatuses((previous) => ({ ...previous, [recId]: status }));
     setStatusSaveError('');
     try {
       await onStatusChange(recId, status, rec);
@@ -422,6 +427,7 @@ export default function RecommendationsSection({
       console.error('Recommendation status save failed:', saveError);
       setStatusSaveError(saveError.message || 'Could not save recommendation decision.');
     } finally {
+      decisionSaveInFlightRef.current.delete(recId);
       setSavingStatuses((previous) => {
         const next = { ...previous };
         delete next[recId];
@@ -430,14 +436,22 @@ export default function RecommendationsSection({
     }
   };
 
-  const handleApproveAll = () => {
-    if (loading || !canApplyAll) return;
-    recommendations.forEach((recommendation, index) => {
-      const recId = getRecommendationId(recommendation, index);
-      if (recId && normalizeStatus(statuses[recId]) === 'pending') {
-        void handleStatusChange(recommendation, 'approved', index);
-      }
-    });
+  const handleApproveAll = async () => {
+    if (loading || !canApplyAll || approvingAll || Object.keys(savingStatuses).length) return;
+    const pending = recommendations
+      .map((recommendation, index) => ({ recommendation, index }))
+      .filter(({ recommendation, index }) => (
+        normalizeStatus(statuses[getRecommendationId(recommendation, index)]) === 'pending'
+      ));
+    if (!pending.length) return;
+    setApprovingAll(true);
+    try {
+      await Promise.all(pending.map(({ recommendation, index }) =>
+        handleStatusChange(recommendation, 'approved', index),
+      ));
+    } finally {
+      setApprovingAll(false);
+    }
   };
 
   const handleExport = () => {
@@ -562,8 +576,8 @@ export default function RecommendationsSection({
         .slice(0, 3)
         .map((action) => compactIcpText(action, 8, 'Guardrail unavailable'))
     : [];
-  const groundedNumbers = getGroundedNumbers(kpis, channelData);
-  const evidenceForText = [kpis, channelData, ...Array.from(groundedNumbers, Number)];
+  const groundedNumbers = getGroundedNumbers(kpis, channelData, campaignData);
+  const evidenceForText = [kpis, channelData, campaignData, ...Array.from(groundedNumbers, Number)];
 
   return (
     <div className={`${chatOpen ? '' : 'fade-in '}space-y-3.5`}>
@@ -679,11 +693,11 @@ export default function RecommendationsSection({
               <button
                 type="button"
                 onClick={handleApproveAll}
-                disabled={loading || !canApplyAll || !hasPendingRecommendations}
+                disabled={loading || !canApplyAll || !hasPendingRecommendations || approvingAll || Object.keys(savingStatuses).length > 0}
                 className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium text-[#17382E] transition-colors hover:bg-[#F3F7F4] disabled:opacity-50"
               >
                 <CheckCircle2 size={19} strokeWidth={2} />
-                {allRecommendationsReviewed ? 'All Reviewed' : 'Approve All'}
+                {approvingAll ? 'Approving...' : allRecommendationsReviewed ? 'All Reviewed' : 'Approve All'}
               </button>
               {!strategyToolOpen && (
                 <>
@@ -737,7 +751,16 @@ export default function RecommendationsSection({
               const isApproved = status === 'approved';
               const isRejected = status === 'rejected';
               const isLater = status === 'later';
-              const channelMetrics = channelData.find(
+              const campaignName = String(item.campaign || item.campaign_name || item.campaignName || '')
+                .trim()
+                .toLowerCase();
+              const campaignMetrics = campaignName
+                ? campaignData.find((campaign) =>
+                    String(campaign.campaign || '').trim().toLowerCase() === campaignName &&
+                    (!campaign.channel || campaign.channel.toLowerCase() === item.channel?.toLowerCase()),
+                  )
+                : null;
+              const channelMetrics = campaignMetrics || channelData.find(
                 (channel) => channel.channel?.toLowerCase() === item.channel?.toLowerCase(),
               );
               const spend = getNumericValue(channelMetrics?.spend);
@@ -852,7 +875,7 @@ export default function RecommendationsSection({
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'approved', index)}
-                        disabled={isApproved || loading || savingStatuses[recId]}
+                        disabled={isApproved || loading || savingStatuses[recId] === 'approved'}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isApproved
                             ? 'border-[#173F35] bg-[#173F35] text-white'
@@ -860,12 +883,12 @@ export default function RecommendationsSection({
                         }`}
                       >
                         {isApproved && <Check size={11} />}
-                        {savingStatuses[recId] ? 'Saving...' : isApproved ? 'Approved' : 'Approve'}
+                        {savingStatuses[recId] === 'approved' ? 'Saving...' : isApproved ? 'Approved' : 'Approve'}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'rejected', index)}
-                        disabled={isRejected || loading || savingStatuses[recId]}
+                        disabled={isRejected || loading || savingStatuses[recId] === 'rejected'}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isRejected
                             ? 'border-[#A94C43] bg-[#A94C43] text-white'
@@ -873,12 +896,12 @@ export default function RecommendationsSection({
                         }`}
                       >
                         {isRejected && <X size={11} />}
-                        {savingStatuses[recId] ? 'Saving...' : isRejected ? 'Rejected' : 'Reject'}
+                        {savingStatuses[recId] === 'rejected' ? 'Saving...' : isRejected ? 'Rejected' : 'Reject'}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleStatusChange(item, 'later', index)}
-                        disabled={isLater || loading || savingStatuses[recId]}
+                        disabled={isLater || loading || savingStatuses[recId] === 'later'}
                         className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                           isLater
                             ? 'border-[#C9A96E] bg-[#FAF0DC] text-[#795A2A]'
@@ -886,7 +909,7 @@ export default function RecommendationsSection({
                         }`}
                       >
                         <Clock3 size={11} />
-                        {savingStatuses[recId] ? 'Saving...' : 'Later'}
+                        {savingStatuses[recId] === 'later' ? 'Saving...' : 'Later'}
                       </button>
                     </div>
                   </div>
@@ -895,6 +918,11 @@ export default function RecommendationsSection({
               );
             })}
           </div>
+          {hasFilteredDuplicates && recommendations.length === 1 && activeFilter === 'All' && (
+            <p role="status" className="card rounded-lg border-dashed px-3 py-2 text-[11px] text-[#686D67]">
+              No more distinct recommendations are available for this analysis.
+            </p>
+          )}
             </>
           )}
         </div>

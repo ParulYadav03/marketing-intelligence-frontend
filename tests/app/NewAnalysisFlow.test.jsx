@@ -6,6 +6,7 @@ import { analyzeFile } from '../../src/services/api';
 
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
+  askQuestion: vi.fn(async () => ({ answer: 'The selected campaigns show different outcomes.' })),
   checkAiHealth: vi.fn(async () => ({ status: 'ok', ai_available: true })),
   getAnalysisHistory: vi.fn(async () => ({ analyses: [] })),
   getRecommendationStatuses: vi.fn(async () => ({ statuses: {} })),
@@ -229,24 +230,21 @@ describe('consecutive new-analysis flow', () => {
 
     const compareButtons = screen.getAllByRole('button', { name: 'Compare' });
     fireEvent.click(compareButtons[0]);
-    const disabledCompareAction = screen.getByRole('button', {
-      name: 'Select at least 2 analyses to compare',
-    });
+    const disabledCompareAction = screen.getByRole('button', { name: /Compare Selected \(1\)/ });
     expect(disabledCompareAction.disabled).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
-    const compareAction = screen.getByRole('button', { name: 'Compare 2 selected analyses' });
+    const compareAction = screen.getByRole('button', { name: /Compare Selected \(2\)/ });
     expect(compareAction.disabled).toBe(false);
     expect(screen.queryByRole('region', { name: 'Analysis comparison' })).toBeNull();
     fireEvent.click(compareAction);
 
     expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
     expect(window.location.pathname).toBe('/market-comparison');
-    expect(screen.getByText('Comparing selected sessions (2):')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(2);
     const comparisonTable = screen.getByRole('heading', { name: 'Regional Performance Matrix' }).closest('section');
-    expect(within(within(comparisonTable).getByRole('row', { name: /Total Revenue/ })).getByText('$200.00')).toBeTruthy();
-    expect(within(within(comparisonTable).getByRole('row', { name: /Total Revenue/ })).getByText('$500.00')).toBeTruthy();
+    expect(within(within(comparisonTable).getByRole('row', { name: /^Revenue/ })).getByText('$200.00')).toBeTruthy();
+    expect(within(within(comparisonTable).getByRole('row', { name: /^Revenue/ })).getByText('$500.00')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'AMIA Executive Synthesis' })).toBeTruthy();
     expect(screen.getByTestId('comparison-chart')).toBeTruthy();
   });
@@ -280,13 +278,13 @@ describe('consecutive new-analysis flow', () => {
     expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: 'Compare' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Compare 2 selected analyses' }));
+    fireEvent.click(screen.getByRole('button', { name: /Compare Selected \(2\)/ }));
 
-    expect(await screen.findByText('Comparing selected sessions (2):')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
     const comparisonTable = screen.getByRole('heading', { name: 'Regional Performance Matrix' }).closest('section');
     expect(within(comparisonTable).getByText('China (1)')).toBeTruthy();
     expect(within(comparisonTable).getByText('China (2)')).toBeTruthy();
-    const revenueRow = within(comparisonTable).getByRole('row', { name: /Total Revenue/ });
+    const revenueRow = within(comparisonTable).getByRole('row', { name: /^Revenue/ });
     expect(within(revenueRow).getByText('$200.00')).toBeTruthy();
     expect(within(revenueRow).getByText('$600.00')).toBeTruthy();
     expect(within(comparisonTable).getByText(/china-april\.csv/)).toBeTruthy();
@@ -313,12 +311,12 @@ describe('consecutive new-analysis flow', () => {
       fireEvent.click(screen.getAllByRole('button', { name: 'Compare' })[0]);
     }
 
-    expect(screen.getByRole('button', { name: 'Compare 4 selected analyses' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: /Compare Selected \(4\)/ }).disabled).toBe(false);
     expect(screen.getAllByRole('button', { name: 'Selected' })).toHaveLength(4);
     expect(screen.getByRole('button', { name: 'Max 4 selected' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Compare 4 selected analyses' }));
+    fireEvent.click(screen.getByRole('button', { name: /Compare Selected \(4\)/ }));
 
-    expect(await screen.findByText('Comparing selected sessions (4):')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(4);
   });
 

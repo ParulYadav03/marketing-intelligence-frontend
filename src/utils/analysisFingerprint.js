@@ -39,6 +39,47 @@ function getRows(analysis) {
   return [];
 }
 
+function getChannelData(analysis) {
+  const candidates = [
+    analysis?.channelData,
+    analysis?.channel_breakdown,
+    analysis?.channelBreakdown,
+    analysis?.insights?.channelData,
+    analysis?.insights?.channel_breakdown,
+  ];
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate) && candidate.length) return candidate;
+  }
+  return [];
+}
+
+function getTrendData(analysis) {
+  const candidates = [
+    analysis?.weeklyTrend,
+    analysis?.weekly_trend,
+    analysis?.daily_trend,
+    analysis?.insights?.weeklyTrend,
+    analysis?.insights?.weekly_trend,
+  ];
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate) && candidate.length) return candidate;
+  }
+  return [];
+}
+
+function getAnalysisKpis(analysis) {
+  return analysis?.kpis || analysis?.insights?.kpis || analysis?.normalized?.kpis || {};
+}
+
+function firstValue(object, keys) {
+  for (const key of keys) {
+    if (object?.[key] !== null && object?.[key] !== undefined && object[key] !== '') {
+      return object[key];
+    }
+  }
+  return null;
+}
+
 function rowSignature(row) {
   const channel = normalizeValue(pick(row, ['channel', 'Channel']));
   const campaign = normalizeValue(pick(row, ['campaign', 'Campaign', 'campaign_name', 'campaignName']));
@@ -60,16 +101,65 @@ export function getAnalysisContentHash(analysis) {
     return hashString(`rows:${sigs.join('\n')}`);
   }
   // Fallback: use available normalized data
-  const channelData = Array.isArray(analysis?.channelData) ? analysis.channelData : (Array.isArray(analysis?.insights?.channelData) ? analysis.insights.channelData : []);
-  const trend = Array.isArray(analysis?.weeklyTrend) ? analysis.weeklyTrend : (Array.isArray(analysis?.insights?.weeklyTrend) ? analysis.insights.weeklyTrend : []);
-  const kpis = analysis?.kpis || analysis?.insights?.kpis || {};
+  const channelData = getChannelData(analysis);
+  const trend = getTrendData(analysis);
+  const kpis = getAnalysisKpis(analysis);
   const fallback = JSON.stringify({
     market: analysis?.market || '',
-    channels: channelData.map((c) => [c.channel, c.spend, c.revenue, c.clicks, c.conversions, c.impressions]).sort(),
-    trend: trend.map((t) => [t.date || t.week || t.label, t.spend, t.revenue, t.clicks, t.conversions, t.impressions]).sort(),
-    kpis: [kpis.totalSpend, kpis.totalRevenue, kpis.roi, kpis.ctr, kpis.conversions, kpis.clicks, kpis.impressions],
+    channels: channelData.map((channel) => [
+      normalizeValue(pick(channel, ['channel', 'Channel'])),
+      normalizeValue(pick(channel, ['campaign', 'Campaign', 'campaign_name', 'campaignName'])),
+      normalizeValue(pick(channel, ['spend', 'Spend', 'total_spend', 'totalSpend', 'cost', 'Cost'])),
+      normalizeValue(pick(channel, ['revenue', 'Revenue', 'total_revenue', 'totalRevenue', 'sales', 'Sales'])),
+      normalizeValue(pick(channel, ['roi', 'ROI'])),
+      normalizeValue(pick(channel, ['conversions', 'Conversions', 'total_conversions', 'totalConversions', 'orders', 'Orders'])),
+      normalizeValue(pick(channel, ['clicks', 'Clicks', 'total_clicks', 'totalClicks'])),
+      normalizeValue(pick(channel, ['impressions', 'Impressions', 'total_impressions', 'totalImpressions'])),
+    ]).sort(),
+    trend: trend.map((item) => [
+      normalizeValue(pick(item, ['date', 'Date', 'week', 'Week', 'label'])),
+      normalizeValue(pick(item, ['spend', 'Spend', 'total_spend', 'totalSpend'])),
+      normalizeValue(pick(item, ['revenue', 'Revenue', 'total_revenue', 'totalRevenue'])),
+      normalizeValue(pick(item, ['clicks', 'Clicks', 'total_clicks', 'totalClicks'])),
+      normalizeValue(pick(item, ['conversions', 'Conversions', 'total_conversions', 'totalConversions'])),
+      normalizeValue(pick(item, ['impressions', 'Impressions', 'total_impressions', 'totalImpressions'])),
+    ]).sort(),
+    kpis: [
+      normalizeValue(firstValue(kpis, ['totalSpend', 'total_spend', 'spend'])),
+      normalizeValue(firstValue(kpis, ['totalRevenue', 'total_revenue', 'revenue'])),
+      normalizeValue(firstValue(kpis, ['roi', 'ROI'])),
+      normalizeValue(firstValue(kpis, ['ctr', 'CTR'])),
+      normalizeValue(firstValue(kpis, ['conversions', 'totalConversions', 'total_conversions'])),
+      normalizeValue(firstValue(kpis, ['clicks', 'totalClicks', 'total_clicks'])),
+      normalizeValue(firstValue(kpis, ['impressions', 'totalImpressions', 'total_impressions'])),
+    ],
   });
   return hashString(`fallback:${fallback}`);
+}
+
+export function getAnalysisDatasetFingerprint(entry) {
+  if (!entry || typeof entry !== 'object') return '';
+  const analysis = entry.analysis || entry.raw_response || entry;
+  const explicitHash = entry.fileHash || entry.file_hash ||
+    analysis?.fileHash || analysis?.file_hash || entry.contentHash || entry.content_hash ||
+    analysis?.contentHash || analysis?.content_hash;
+  const rows = getRows(analysis);
+  const channels = getChannelData(analysis);
+  const trend = getTrendData(analysis);
+  const kpis = getAnalysisKpis(analysis);
+  const hasKpiEvidence = Object.values(kpis).some((value) => (
+    value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+  ));
+  if (!explicitHash && rows.length === 0 && channels.length === 0 && trend.length === 0 && !hasKpiEvidence) {
+    return '';
+  }
+
+  const market = normalizeValue(entry.market || analysis?.market || 'unknown');
+  const rawFileName = entry.fileName || entry.file_name ||
+    analysis?.fileName || analysis?.file_name || analysis?.filename || '';
+  const fileName = String(rawFileName).replace(/\\/g, '/').split('/').pop().trim().toLowerCase();
+  const contentHash = explicitHash || getAnalysisContentHash(analysis);
+  return hashString(`dataset:${market}|${fileName}|${contentHash}`);
 }
 
 function parseDateAny(value) {

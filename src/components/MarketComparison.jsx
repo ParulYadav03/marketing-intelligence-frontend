@@ -1,12 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   BarChart3,
   Check,
-  ChevronDown,
   Download,
-  Plus,
   Sparkles,
   Target,
 } from 'lucide-react';
@@ -21,15 +19,8 @@ import {
 } from 'recharts';
 import { MarketFlag } from './Sidebar';
 import AmiaChatPanel from './AmiaChatPanel';
+import { getAnalysisDatasetFingerprint } from '../utils/analysisFingerprint';
 import { toCsvString } from '../utils/csvExport';
-
-const STANDARD_MARKETS = ['China', 'United States', 'United Kingdom (London)', 'Chile'];
-const MARKET_LABELS = {
-  China: 'China',
-  'United States': 'US',
-  'United Kingdom (London)': 'UK',
-  Chile: 'Chile',
-};
 
 function isNumber(value) {
   return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
@@ -53,17 +44,12 @@ function formatCount(value) {
   return isNumber(value) ? Number(value).toLocaleString('en-US') : 'N/A';
 }
 
-function getRoiDeviation(entry) {
-  const points = (entry?.normalized?.weeklyTrend || [])
-    .map(({ spend, revenue }) => (
-      isNumber(spend) && Number(spend) > 0 && isNumber(revenue)
-        ? ((Number(revenue) - Number(spend)) / Number(spend)) * 100
-        : null
-    ))
-    .filter((value) => value !== null);
-  if (points.length < 2) return null;
-  const mean = points.reduce((sum, value) => sum + value, 0) / points.length;
-  return Math.sqrt(points.reduce((sum, value) => sum + ((value - mean) ** 2), 0) / points.length);
+function getAnalysisRoi(entry) {
+  const spend = entry?.normalized?.kpis?.totalSpend;
+  const revenue = entry?.normalized?.kpis?.totalRevenue;
+  if (!isNumber(spend) || !isNumber(revenue)) return null;
+  if (Number(spend) === 0) return 0;
+  return ((Number(revenue) - Number(spend)) / Number(spend)) * 100;
 }
 
 function findBest(entries, selector, direction = 'max') {
@@ -87,14 +73,25 @@ function entryLabel(entry) {
   return `${file}${dateLabel}`;
 }
 
+function containsMarketName(answer, market) {
+  const aliases = {
+    'United States': ['United States', 'United States (USA)', 'USA', 'US'],
+    'United Kingdom (London)': ['United Kingdom', 'United Kingdom (London)', 'UK', 'London'],
+  }[market] || [market];
+  return aliases.some((alias) =>
+    new RegExp(`(^|[^a-z])${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z])`, 'i').test(answer),
+  );
+}
+
 export default function MarketComparison({
   analyses = [],
   initialAnalyses = null,
   onReopenAnalysis = () => {},
-  onAnalyzeMarket = () => {},
   onBack = () => {},
   backLabel = 'Back to Recommendations',
   onHistory = () => {},
+  onSelectionChange = () => {},
+  onGenerateSynthesis,
   onAskAmia = () => {},
   chatOpen = false,
   chatMarket = '',
@@ -106,85 +103,86 @@ export default function MarketComparison({
   onChatInputChange = () => {},
   onAskAi = () => {},
 }) {
-  const [selectedMarkets, setSelectedMarkets] = useState(STANDARD_MARKETS);
-  const [selectedAnalysisIds, setSelectedAnalysisIds] = useState({});
-  const [pinnedAnalyses] = useState(
-    () => Array.isArray(initialAnalyses) && initialAnalyses.length >= 2 ? initialAnalyses : null,
+  const [selectedAnalysisIds, setSelectedAnalysisIds] = useState(
+    () => Array.isArray(initialAnalyses) ? initialAnalyses.map((entry) => String(entry.id)) : [],
   );
-  const [customMarketsOpen, setCustomMarketsOpen] = useState(false);
   const [exportError, setExportError] = useState('');
-  const isPinnedComparison = Boolean(pinnedAnalyses);
+  const [selectionError, setSelectionError] = useState('');
+  const [synthesis, setSynthesis] = useState('');
+  const [synthesisError, setSynthesisError] = useState('');
+  const [synthesisLoading, setSynthesisLoading] = useState(false);
+  const [synthesisRetryCount, setSynthesisRetryCount] = useState(0);
+  const isPinnedComparison = Array.isArray(initialAnalyses) && initialAnalyses.length > 0;
 
-  const analysisGroups = useMemo(() => {
-    const groups = new Map();
-    [...analyses]
-      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
-      .forEach((entry) => {
-        const market = String(entry.market || 'Unknown');
-        if (!groups.has(market)) groups.set(market, []);
-        groups.get(market).push(entry);
-      });
-    return groups;
-  }, [analyses]);
-
-  const customMarkets = [...analysisGroups.keys()].filter(
-    (market) => !STANDARD_MARKETS.includes(market) && market !== 'Unknown',
-  );
-  const activeMarkets = isPinnedComparison
-    ? pinnedAnalyses.map((entry) => entry.market || entry.analysis?.market || 'Unknown')
-    : selectedMarkets;
-  const selectedEntries = isPinnedComparison
-    ? pinnedAnalyses
-    : activeMarkets.map((market) => {
-        const group = analysisGroups.get(market) || [];
-        const selectedId = selectedAnalysisIds[market];
-        return group.find((entry) => String(entry.id) === selectedId) || group[0] || null;
-      });
-  const comparedEntries = selectedEntries.filter(Boolean);
+  const selectedEntries = selectedAnalysisIds
+    .map((id) => analyses.find((entry) => String(entry.id) === id))
+    .filter(Boolean);
+  const activeMarkets = selectedEntries.map((entry) => entry.market || entry.analysis?.market || 'Unknown');
+  const comparedEntries = selectedEntries;
   const hasAtLeastTwoAnalyses = comparedEntries.length >= 2;
-  const highestRoiEntry = hasAtLeastTwoAnalyses
-    ? findBest(comparedEntries, (entry) => entry.normalized?.kpis?.roi)
+  const identicalPair = selectedEntries.flatMap((entry, index) =>
+    selectedEntries.slice(index + 1).map((otherEntry, otherOffset) => ({
+      entry,
+      otherEntry,
+      index,
+      otherIndex: index + otherOffset + 1,
+    })),
+  ).find(({ entry, otherEntry }) => {
+    const fingerprint = getAnalysisDatasetFingerprint(entry);
+    return fingerprint && fingerprint === getAnalysisDatasetFingerprint(otherEntry);
+  });
+  const hasIdenticalAnalyses = Boolean(identicalPair);
+  const canCompare = hasAtLeastTwoAnalyses && !hasIdenticalAnalyses;
+  const highestRoiEntry = canCompare
+    ? findBest(comparedEntries, getAnalysisRoi)
     : null;
-  const highestRevenueEntry = hasAtLeastTwoAnalyses
-    ? findBest(comparedEntries, (entry) => entry.normalized?.kpis?.totalRevenue)
-    : null;
-  const lowestRoiEntry = hasAtLeastTwoAnalyses
-    ? findBest(comparedEntries, (entry) => entry.normalized?.kpis?.roi, 'min')
-    : null;
-  const stableEntries = comparedEntries
-    .map((entry) => ({ entry, deviation: getRoiDeviation(entry) }))
-    .filter(({ deviation }) => deviation !== null);
-  const mostStableEntry = stableEntries.length >= 2
-    ? stableEntries.reduce((best, current) => current.deviation < best.deviation ? current : best).entry
-    : null;
-
-  const toggleMarket = (market) => {
-    setSelectedMarkets((current) => {
-      if (current.includes(market)) {
-        return current.length <= 2 ? current : current.filter((value) => value !== market);
+  const toggleAnalysis = (entry) => {
+    const id = String(entry.id);
+    const isSelected = selectedAnalysisIds.includes(id);
+    const next = isSelected
+      ? selectedAnalysisIds.filter((selectedId) => selectedId !== id)
+      : null;
+    if (!isSelected) {
+      const fingerprint = getAnalysisDatasetFingerprint(entry);
+      const duplicate = fingerprint && selectedEntries.find(
+        (selectedEntry) => getAnalysisDatasetFingerprint(selectedEntry) === fingerprint,
+      );
+      if (duplicate) {
+        const duplicateIndex = selectedEntries.findIndex(
+          (selectedEntry) => String(selectedEntry.id) === String(duplicate.id),
+        );
+        const duplicateMarket = duplicate.market || duplicate.analysis?.market || 'Unknown';
+        const candidateMarket = entry.market || entry.analysis?.market || 'Unknown';
+        const sameMarketSelectedCount = activeMarkets.filter((market) => market === candidateMarket).length;
+        const duplicateLabel = sameMarketSelectedCount > 0
+          ? `${duplicateMarket} (${duplicateIndex + 1})`
+          : getMarketDisplayName(duplicateMarket, duplicateIndex);
+        const candidateOrdinal = activeMarkets.filter((market) => market === candidateMarket).length + 1;
+        const candidateLabel = candidateOrdinal > 1
+          ? `${candidateMarket} (${candidateOrdinal})`
+          : candidateMarket;
+        setSelectionError(
+          `${duplicateLabel} and ${candidateLabel} are the same dataset (${entry.fileName || duplicate.fileName || 'Uploaded data'}). Please select a different market or file to compare.`,
+        );
+        return;
       }
-      if (current.length >= 4) return current;
-      return [...current, market];
-    });
+    }
+    const selection = isSelected
+      ? next
+      : selectedAnalysisIds.length < 4
+        ? [...selectedAnalysisIds, id]
+        : null;
+    if (!selection) {
+      setSelectionError('Max 4 analyses can be compared');
+      return;
+    }
+    setSelectionError('');
+    setSelectedAnalysisIds(selection);
+    onSelectionChange(selection);
   };
-
-  const addCustomMarket = (market) => {
-    setSelectedMarkets((current) => {
-      if (current.includes(market) || current.length >= 4) return current;
-      return [...current, market];
-    });
-    setCustomMarketsOpen(false);
-  };
-
-  const getSelectedEntry = (market, index) => {
-    if (isPinnedComparison) return selectedEntries[index] || null;
-    const group = analysisGroups.get(market) || [];
-    const selectedId = selectedAnalysisIds[market];
-    return group.find((entry) => String(entry.id) === selectedId) || group[0] || null;
-  };
+  const getSelectedEntry = (_market, index) => selectedEntries[index] || null;
   const getMarketDisplayName = (market, index) => {
     const label = market;
-    if (!isPinnedComparison) return label;
     const earlierInMarket = activeMarkets
       .slice(0, index)
       .filter((selectedMarket) => selectedMarket === market).length;
@@ -192,16 +190,72 @@ export default function MarketComparison({
     return totalInMarket > 1 ? `${label} (${earlierInMarket + 1})` : label;
   };
   const getColumnLabel = (market, entry, index) => {
-    if (!isPinnedComparison) {
-      return `${market}${entry ? ` (${entry.fileName || 'Uploaded data'})` : ''}`;
-    }
     return `${getMarketDisplayName(market, index)}${entry ? ` (${entryLabel(entry)})` : ''}`;
   };
 
+  const selectionKey = selectedAnalysisIds.join('|');
+  const analysisSignature = analyses.map((entry) => [
+    entry.id,
+    entry.contentHash || '',
+    entry.market || entry.analysis?.market || '',
+    entry.normalized?.kpis?.totalSpend ?? '',
+    entry.normalized?.kpis?.totalRevenue ?? '',
+  ].join(':')).join('|');
+
+  useEffect(() => {
+    if (!canCompare) {
+      setSynthesis('');
+      setSynthesisError('');
+      setSynthesisLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setSynthesis('');
+    setSynthesisError('');
+    setSynthesisLoading(true);
+    Promise.resolve()
+      .then(() => (
+        typeof onGenerateSynthesis === 'function'
+          ? onGenerateSynthesis(comparedEntries)
+          : comparedEntries.map((entry) => {
+              const market = entry.market || entry.analysis?.market || 'Unknown';
+              return `${market}: ROI ${formatPercent(getAnalysisRoi(entry))}, revenue ${formatCurrency(entry.normalized?.kpis?.totalRevenue)}.`;
+            }).join(' ')
+      ))
+      .then((answer) => {
+        if (cancelled) return;
+        if (typeof answer !== 'string' || !answer.trim()) {
+          throw new Error('Empty synthesis response');
+        }
+        const selectedMarketNames = new Set(
+          comparedEntries.map((entry) => entry.market || entry.analysis?.market || 'Unknown'),
+        );
+        const mentionsUnselectedMarket = analyses.some((entry) => {
+          const market = entry.market || entry.analysis?.market || 'Unknown';
+          return !selectedMarketNames.has(market) && containsMarketName(answer, market);
+        });
+        if (mentionsUnselectedMarket) {
+          throw new Error('Synthesis mentions a market outside the selected analyses.');
+        }
+        setSynthesis(answer);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error('Market comparison synthesis failed:', error);
+        setSynthesisError('Failed to generate synthesis.');
+      })
+      .finally(() => {
+        if (!cancelled) setSynthesisLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [selectionKey, analysisSignature, canCompare, onGenerateSynthesis, synthesisRetryCount]);
+
   const handleExport = () => {
     setExportError('');
-    if (!comparedEntries.length) {
-      setExportError('There are no saved analyses in this comparison to export.');
+    if (!canCompare) {
+      setExportError('Select at least 2 analyses to compare before exporting.');
       return;
     }
 
@@ -215,18 +269,20 @@ export default function MarketComparison({
         )),
       ];
       const metricRows = [
-        ['Total Spend', (entry) => entry?.normalized?.kpis?.totalSpend],
-        ['Total Revenue', (entry) => entry?.normalized?.kpis?.totalRevenue],
-        ['Overall ROI', (entry) => entry?.normalized?.kpis?.roi],
-        ['Total Conversions', (entry) => entry?.normalized?.kpis?.conversions],
-        ['Top Performing Channel', (entry) => entry?.normalized?.bestChannel],
+        ['Spend', (entry) => entry?.normalized?.kpis?.totalSpend],
+        ['Revenue', (entry) => entry?.normalized?.kpis?.totalRevenue],
+        ['ROI', getAnalysisRoi],
+        ['Conversions', (entry) => entry?.normalized?.kpis?.conversions],
+        ['Clicks', (entry) => entry?.normalized?.kpis?.clicks],
+        ['Impressions', (entry) => entry?.normalized?.kpis?.impressions],
+        ['Top ROI', (entry) => entry?.id === highestRoiEntry?.id ? 'TOP ROI' : ''],
       ];
       const rows = metricRows.map(([label, getter]) => ({
         Metric: label,
         ...activeMarkets.reduce((result, market, index) => {
           const entry = selectedEntries[index];
           const value = getter(entry);
-          result[headers[index + 1]] = entry ? (value ?? 'N/A') : 'No Analysis Yet';
+          result[headers[index + 1]] = entry ? (value ?? 'N/A') : 'No saved analysis';
           return result;
         }, {}),
       }));
@@ -249,29 +305,19 @@ export default function MarketComparison({
   const chartData = activeMarkets.map((market, index) => {
     const entry = selectedEntries[index];
     return {
-      market: isPinnedComparison
-        ? getMarketDisplayName(market, index)
-        : MARKET_LABELS[market] || market,
+      market: `${getMarketDisplayName(market, index)} · ${entry.fileName || 'Uploaded data'}`,
       revenue: entry?.normalized?.kpis?.totalRevenue ?? null,
       spend: entry?.normalized?.kpis?.totalSpend ?? null,
     };
   });
 
   const matrixRows = [
-    { label: 'Total Spend', key: 'totalSpend', getter: (entry) => entry?.normalized?.kpis?.totalSpend, direction: 'min', format: formatCurrency },
-    { label: 'Total Revenue', key: 'totalRevenue', getter: (entry) => entry?.normalized?.kpis?.totalRevenue, direction: 'max', format: formatCurrency },
-    { label: 'Overall ROI', key: 'roi', getter: (entry) => entry?.normalized?.kpis?.roi, direction: 'max', format: formatPercent },
-    { label: 'Total Conversions', key: 'conversions', getter: (entry) => entry?.normalized?.kpis?.conversions, direction: 'max', format: (value) => isNumber(value) ? `${formatCount(value)} units` : 'N/A' },
-    {
-      label: 'Top Performing Channel',
-      key: 'channel',
-      getter: (entry) => entry?.normalized?.bestChannel,
-      rankValue: (entry) => entry?.normalized?.channelData?.find(
-        (channel) => channel.channel === entry?.normalized?.bestChannel,
-      )?.revenue,
-      direction: 'max',
-      format: (value) => value || 'N/A',
-    },
+    { label: 'Spend', key: 'totalSpend', getter: (entry) => entry?.normalized?.kpis?.totalSpend, direction: 'min', format: formatCurrency },
+    { label: 'Revenue', key: 'totalRevenue', getter: (entry) => entry?.normalized?.kpis?.totalRevenue, direction: 'max', format: formatCurrency },
+    { label: 'ROI', key: 'roi', getter: getAnalysisRoi, direction: 'max', format: formatPercent },
+    { label: 'Conversions', key: 'conversions', getter: (entry) => entry?.normalized?.kpis?.conversions, direction: 'max', format: formatCount },
+    { label: 'Clicks', key: 'clicks', getter: (entry) => entry?.normalized?.kpis?.clicks, direction: 'max', format: formatCount },
+    { label: 'Impressions', key: 'impressions', getter: (entry) => entry?.normalized?.kpis?.impressions, direction: 'max', format: formatCount },
   ];
 
   return (
@@ -289,7 +335,7 @@ export default function MarketComparison({
           <button
             type="button"
             onClick={() => onAskAmia(comparedEntries[0])}
-            disabled={!comparedEntries.length}
+            disabled={!canCompare}
             className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] font-medium text-[#3A3A3A] shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:bg-[#FAF9F6] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Sparkles size={14} className="text-[#A8874D]" />
@@ -298,7 +344,7 @@ export default function MarketComparison({
           <button
             type="button"
             onClick={handleExport}
-            disabled={!comparedEntries.length}
+            disabled={!canCompare}
             className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-[#1E3A2F] px-3 text-[11px] font-semibold text-white hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Download size={14} />
@@ -310,122 +356,72 @@ export default function MarketComparison({
       {exportError && <div role="alert" className="rounded-lg border border-[#E8C9C5] bg-[#FFF2F1] px-3 py-2 text-[11px] text-[#8F3E35]">{exportError}</div>}
 
       <section aria-label="Market comparison filters" className="rounded-xl border border-[#E8E5DF] bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
-        {isPinnedComparison ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mr-1 text-[11px] font-semibold text-[#30342F]">
-              Comparing selected sessions ({pinnedAnalyses.length}):
-            </span>
-            {pinnedAnalyses.map((entry, index) => (
-              <span
-                key={`${entry.id}-${index}`}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#DAD7D1] bg-[#FCFBF8] px-2.5 py-1.5 text-[10px] font-medium text-[#454A44]"
-                title={`${entry.market} · ${entryLabel(entry)}`}
-              >
-                <MarketFlag market={entry.market} className="h-3 w-[18px]" />
-                <span className="max-w-[220px] truncate">
-                  {getMarketDisplayName(entry.market, index)} · {entryLabel(entry)}
-                </span>
-              </span>
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mr-1 text-[11px] font-semibold text-[#30342F]">Select Markets to Compare (Choose 2-4):</span>
-            {STANDARD_MARKETS.map((market) => {
-              const active = selectedMarkets.includes(market);
-              return (
-                <button
-                  key={market}
-                  type="button"
-                  aria-label={`Include ${market} in comparison`}
-                  aria-pressed={active}
-                  onClick={() => toggleMarket(market)}
-                  disabled={active && selectedMarkets.length <= 2}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed ${
-                    active
-                      ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white'
-                      : 'border-[#DAD7D1] bg-white text-[#454A44] hover:bg-[#F7F6F2]'
-                  }`}
-                >
-                  {active ? <Check size={12} /> : null}
-                  <MarketFlag market={market} className="h-3.5 w-5" />
-                  {MARKET_LABELS[market] || market}
-                </button>
-              );
-            })}
-            <div className="relative">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-[11px] font-semibold text-[#30342F]">Select saved analyses (2-4):</span>
+          {analyses.map((entry) => {
+            const id = String(entry.id);
+            const selected = selectedAnalysisIds.includes(id);
+            const market = entry.market || entry.analysis?.market || 'Unknown';
+            return (
               <button
+                key={id}
                 type="button"
-                aria-expanded={customMarketsOpen}
-                onClick={() => setCustomMarketsOpen((open) => !open)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-[#B9B5AA] bg-[#FCFBF8] px-2.5 text-[10px] font-medium text-[#555A54] hover:bg-[#F7F6F2]"
+                aria-label={`Select saved analysis for ${market} (${entry.fileName || 'Uploaded data'})`}
+                aria-pressed={selected}
+                onClick={() => toggleAnalysis(entry)}
+                className={`inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-2.5 text-[10px] font-semibold ${
+                  selected ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#454A44] hover:bg-[#F7F6F2]'
+                }`}
+                title={`${market} · ${entryLabel(entry)}`}
               >
-                <Plus size={12} />
-                Add Custom Market
-                <ChevronDown size={12} />
+                {selected && <Check size={12} />}
+                <MarketFlag market={market} className="h-3.5 w-5" />
+                <span className="max-w-[220px] truncate">{market} · {entry.fileName || 'Uploaded data'}</span>
               </button>
-              {customMarketsOpen && (
-                <div role="menu" className="absolute right-0 top-full z-30 mt-1 min-w-48 rounded-lg border border-[#E5E1D9] bg-white p-1.5 shadow-lg">
-                  {customMarkets.length ? customMarkets.map((market) => (
-                    <button
-                      key={market}
-                      type="button"
-                      role="menuitem"
-                      disabled={selectedMarkets.includes(market) || selectedMarkets.length >= 4}
-                      onClick={() => addCustomMarket(market)}
-                      className="block w-full rounded-md px-2.5 py-2 text-left text-[11px] text-[#343832] hover:bg-[#F5F3EC] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {market} · {analysisGroups.get(market)?.length || 0} saved
-                    </button>
-                  )) : (
-                    <div className="px-2.5 py-2 text-[10px] text-[#777B75]">No custom-market analyses are saved yet.</div>
-                  )}
-                </div>
-              )}
-            </div>
-            <span className="ml-auto text-[9px] text-[#777B75]">Comparison Mode: Side-by-Side ({selectedMarkets.length} Selected)</span>
-            <button type="button" onClick={() => setSelectedMarkets(STANDARD_MARKETS)} className="text-[10px] font-medium text-[#416A54] hover:underline">
-              Reset Filters
-            </button>
-          </div>
-        )}
+            );
+          })}
+          <span className="ml-auto text-[9px] text-[#777B75]">{selectedAnalysisIds.length} of 4 selected</span>
+        </div>
+        {selectionError && <p role="alert" className="mt-2 text-[11px] font-medium text-[#9F3933]">{selectionError}</p>}
       </section>
 
+      {hasIdenticalAnalyses ? (
+        <section role="status" className="rounded-xl border border-dashed border-[#D96C5C] bg-[#FFF8F7] px-5 py-10 text-center">
+          <p className="text-[14px] font-semibold text-[#8F3E35]">Selected analyses are identical. Select a different analysis to compare.</p>
+          <button
+            type="button"
+            onClick={onHistory}
+            className="mt-4 rounded-lg bg-[#1E3A2F] px-3 py-2 text-[11px] font-medium text-white"
+          >
+            Back to History
+          </button>
+        </section>
+      ) : !hasAtLeastTwoAnalyses && (
+        <section role="status" className="rounded-xl border border-dashed border-[#DAD7D1] bg-white px-5 py-10 text-center">
+          <p className="text-[14px] font-semibold text-[#343832]">Select at least 2 analyses to compare</p>
+          <p className="mt-1 text-[12px] text-[#777B75]">Choose two to four saved analyses above to view their KPIs side by side.</p>
+        </section>
+      )}
+
+      {canCompare && (
       <section
         aria-label="Market performance cards"
-        className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${isPinnedComparison ? '' : 'xl:grid-cols-4'}`}
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
-        {(isPinnedComparison
-          ? selectedEntries.map((entry, index) => ({
-              key: `${entry.id}-${index}`,
-              market: entry.market || entry.analysis?.market || 'Unknown',
-              entry,
-              index,
-            }))
-          : STANDARD_MARKETS.map((market, index) => ({
-              key: market,
-              market,
-              entry: getSelectedEntry(market, index),
-              index,
-            }))
-        ).map(({ key, market, entry, index }) => {
-          const roi = entry?.normalized?.kpis?.roi;
-          const topRoi = Boolean(entry && highestRoiEntry && highestRoiEntry.id === entry.id);
-          const selected = isPinnedComparison || selectedMarkets.includes(market);
-          const displayMarket = isPinnedComparison
-            ? getMarketDisplayName(market, index)
-            : market === 'United Kingdom (London)' ? 'United Kingdom' : market;
+        {selectedEntries.map((entry, index) => {
+          const market = entry.market || entry.analysis?.market || 'Unknown';
+          const roi = getAnalysisRoi(entry);
+          const topRoi = Boolean(highestRoiEntry && highestRoiEntry.id === entry.id);
+          const displayMarket = getMarketDisplayName(market, index);
           return (
             <button
-              key={key}
+              key={`${entry.id}-${index}`}
               type="button"
-              aria-label={entry
-                ? `Open ${isPinnedComparison ? displayMarket : market} analysis${isPinnedComparison ? ` ${entry.fileName || 'Uploaded data'}` : ''}`
-                : `No Analysis Yet - Analyze ${market}`}
-              onClick={() => entry ? onReopenAnalysis(entry, '/results') : onAnalyzeMarket(market)}
+              aria-label={`Open ${displayMarket} analysis ${entry.fileName || 'Uploaded data'}`}
+              onClick={() => onReopenAnalysis(entry, '/results')}
               className={`min-h-[104px] rounded-xl border bg-white p-3 text-left shadow-[0_1px_2px_rgba(28,36,32,0.03)] transition hover:-translate-y-0.5 hover:shadow-md ${
                 topRoi ? 'border-[#C9A96E] ring-1 ring-[#C9A96E]/30' : 'border-[#E5E1D9]'
-              } ${selected ? '' : 'opacity-60'}`}
+              }`}
             >
               <span className="flex items-start justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-[#252A25]">
@@ -434,23 +430,19 @@ export default function MarketComparison({
                 </span>
                 {topRoi && <span className="shrink-0 rounded-full bg-[#F4EEE0] px-2 py-0.5 text-[8px] font-bold tracking-wide text-[#80683A]">★ TOP ROI</span>}
               </span>
-              {entry ? (
-                <>
-                  <span className="mt-2 block text-[22px] leading-none font-semibold text-[#214536]">
-                    {formatPercent(roi)} <span className="text-[13px] font-normal text-[#777B75]">ROI</span>
-                  </span>
-                  <span className="mt-1.5 block truncate text-[9px] text-[#686D67]">
-                    Rev {formatCurrency(entry.normalized?.kpis?.totalRevenue, true)} · Spend {formatCurrency(entry.normalized?.kpis?.totalSpend, true)}
-                  </span>
-                </>
-              ) : (
-                <span className="mt-3 block text-[10px] font-medium text-[#8A8F86]">No Analysis Yet - Analyze</span>
-              )}
+              <span className="mt-2 block text-[22px] leading-none font-semibold text-[#214536]">
+                {formatPercent(roi)} <span className="text-[13px] font-normal text-[#777B75]">ROI</span>
+              </span>
+              <span className="mt-1.5 block truncate text-[9px] text-[#686D67]">
+                Rev {formatCurrency(entry.normalized?.kpis?.totalRevenue, true)} · Spend {formatCurrency(entry.normalized?.kpis?.totalSpend, true)}
+              </span>
             </button>
           );
         })}
       </section>
+      )}
 
+      {canCompare && (
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <section aria-labelledby="market-efficiency-heading" className="min-w-0 rounded-xl border border-[#E5E1D9] bg-white p-3.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
           <header className="flex flex-wrap items-center justify-between gap-2">
@@ -465,6 +457,9 @@ export default function MarketComparison({
           </header>
           {comparedEntries.some((entry) => isNumber(entry.normalized?.kpis?.totalRevenue) || isNumber(entry.normalized?.kpis?.totalSpend)) ? (
             <div className="mt-2 h-[230px]" data-testid="comparison-chart">
+              <p className="sr-only" data-testid="comparison-chart-data">
+                {chartData.map((item) => `${item.market}: revenue ${formatCurrency(item.revenue)}, spend ${formatCurrency(item.spend)}`).join('; ')}
+              </p>
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartData} margin={{ top: 12, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke="#E8E5DF" strokeDasharray="3 3" vertical={false} />
@@ -491,60 +486,27 @@ export default function MarketComparison({
             </h2>
             <span className="rounded-full bg-[#F7F2E6] px-2 py-1 text-[8px] font-semibold tracking-wide text-[#80683A]">EXECUTIVE BRIEFING</span>
           </header>
-          <div className="mt-3 rounded-md bg-[#FBF7EC] px-2.5 py-1.5 text-[10px] font-medium text-[#624E29]">
-            Which market is performing best?
-          </div>
-          <ul className="mt-2 space-y-2 border-l-2 border-[#C9A96E] pl-3">
-            {activeMarkets.map((market, index) => {
-              const entry = getSelectedEntry(market, index);
-              if (!entry) {
-                return <li key={`${market}-${index}`} className="text-[10px] leading-4 text-[#777B75]"><strong>{getMarketDisplayName(market, index)}:</strong> No saved analysis yet.</li>;
-              }
-
-              const roiValues = comparedEntries.map((e) => e.normalized?.kpis?.roi).filter(isNumber);
-              const revenueValues = comparedEntries.map((e) => e.normalized?.kpis?.totalRevenue).filter(isNumber);
-              const roiTie = roiValues.length > 1 && roiValues.every((v) => v === roiValues[0]);
-              const revenueTie = revenueValues.length > 1 && revenueValues.every((v) => v === revenueValues[0]);
-              const tags = [];
-              if (roiTie) { if (isNumber(entry.normalized?.kpis?.roi)) tags.push(`ROI Tie ${formatPercent(entry.normalized?.kpis?.roi)}`); }
-              else if (entry === highestRoiEntry) tags.push(`Highest ROI ${formatPercent(entry.normalized?.kpis?.roi)}`);
-              if (revenueTie) { if (isNumber(entry.normalized?.kpis?.totalRevenue)) tags.push(`Revenue Tie ${formatCurrency(entry.normalized?.kpis?.totalRevenue, true)}`); }
-              else if (entry === highestRevenueEntry) tags.push(`Highest revenue ${formatCurrency(entry.normalized?.kpis?.totalRevenue, true)}`);
-              if (entry === mostStableEntry) tags.push('Most stable dated ROI');
-              if (entry === lowestRoiEntry && entry !== highestRoiEntry) tags.push('Lowest ROI among selected analyses');
-              const details = tags.length
-                ? tags.join(' · ')
-                : hasAtLeastTwoAnalyses
-                  ? `ROI ${formatPercent(entry.normalized?.kpis?.roi)} · Revenue ${formatCurrency(entry.normalized?.kpis?.totalRevenue, true)}`
-                  : `ROI ${formatPercent(entry.normalized?.kpis?.roi)} · Revenue ${formatCurrency(entry.normalized?.kpis?.totalRevenue, true)} · More markets needed to rank`;
-              const flag = market === 'China'
-                ? '🇨🇳'
-                : market === 'United States'
-                  ? '🇺🇸'
-                  : market === 'United Kingdom (London)'
-                    ? '🇬🇧'
-                    : market === 'Chile'
-                      ? '🇨🇱'
-                      : '🌐';
-              const trendCount = entry.normalized?.weeklyTrend?.length ?? 0;
-              return (
-                <li key={`${entry.id}-${index}`} className="text-[10px] leading-4 text-[#343832]">
-                  <span className="mr-1">{flag}</span>
-                  <strong>{getMarketDisplayName(market, index)}:</strong>{' '}
-                  {isPinnedComparison && <span className="text-[#686D67]">{entry.fileName || 'Uploaded data'} · </span>}
-                  {details}
-                  {mostStableEntry === null && (
-                    <span className="ml-1 text-[#777B75]">
-                      ({trendCount < 2 ? 'not enough dated data' : 'not enough markets with dated data'} to compare stability)
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          {synthesisLoading ? (
+            <p role="status" className="mt-3 text-[11px] text-[#777B75]">AMIA is preparing the comparison synthesis...</p>
+          ) : synthesisError ? (
+            <div className="mt-3">
+              <p role="alert" className="text-[11px] text-[#9F3933]">{synthesisError}</p>
+              <button
+                type="button"
+                onClick={() => setSynthesisRetryCount((count) => count + 1)}
+                className="mt-2 rounded-md border border-[#DAD7D1] bg-white px-2.5 py-1.5 text-[10px] font-semibold text-[#315D4A]"
+              >
+                Retry Synthesis
+              </button>
+            </div>
+          ) : (
+            <p className="mt-3 whitespace-pre-wrap text-[11px] leading-5 text-[#343832]">{synthesis}</p>
+          )}
         </section>
       </div>
+      )}
 
+      {canCompare && (
       <section aria-labelledby="regional-matrix-heading" className="overflow-hidden rounded-xl border border-[#E5E1D9] bg-white shadow-[0_1px_2px_rgba(28,36,32,0.03)]">
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3.5">
           <h2 id="regional-matrix-heading" className="flex items-center gap-2 text-[13px] font-semibold text-[#252A25]">
@@ -552,7 +514,7 @@ export default function MarketComparison({
             Regional Performance Matrix
           </h2>
           <span className="text-[9px] text-[#777B75]">
-            {isPinnedComparison ? 'One column per selected analysis' : 'Choose a saved dataset per market'}
+            One column per selected analysis
           </span>
         </div>
         <div className="mt-2 overflow-x-auto px-3.5 pb-3.5">
@@ -561,7 +523,6 @@ export default function MarketComparison({
               <tr className="border-b border-[#E8E5DF] bg-[#FCFBF8]">
                 <th scope="col" className="w-[170px] px-2.5 py-2 font-semibold text-[#5D625B]">Metric</th>
                 {activeMarkets.map((market, index) => {
-                  const group = analysisGroups.get(market) || [];
                   const entry = getSelectedEntry(market, index);
                   return (
                     <th key={`${entry?.id || market}-${index}`} scope="col" className="min-w-[145px] px-2.5 py-2">
@@ -569,24 +530,9 @@ export default function MarketComparison({
                         <MarketFlag market={market} className="h-3 w-[18px]" />
                         <span className="truncate">{getMarketDisplayName(market, index)}</span>
                       </div>
-                      {isPinnedComparison ? (
-                        <p className="mt-1 max-w-full truncate text-[8px] font-normal text-[#686D67]" title={entry ? entryLabel(entry) : undefined}>
-                          {entry ? entryLabel(entry) : 'Saved analysis unavailable'}
-                        </p>
-                      ) : (
-                        <select
-                          aria-label={`Select saved analysis for ${market}`}
-                          value={entry?.id ?? ''}
-                          disabled={!group.length}
-                          onChange={(event) => setSelectedAnalysisIds((previous) => ({ ...previous, [market]: event.target.value }))}
-                          className="mt-1 max-w-full rounded border border-[#E8E5DF] bg-white px-1.5 py-1 text-[8px] font-normal text-[#686D67] disabled:opacity-70"
-                        >
-                          {!group.length && <option value="">No saved analysis</option>}
-                          {group.map((analysis) => (
-                            <option key={analysis.id} value={analysis.id}>{entryLabel(analysis)}</option>
-                          ))}
-                        </select>
-                      )}
+                      <p className="mt-1 max-w-full truncate text-[8px] font-normal text-[#686D67]" title={entry ? entryLabel(entry) : undefined}>
+                        {entry ? entryLabel(entry) : 'Saved analysis unavailable'}
+                      </p>
                     </th>
                   );
                 })}
@@ -608,16 +554,10 @@ export default function MarketComparison({
                       const showLowestSpend = best && row.key === 'totalSpend';
                       return (
                         <td key={`${entry?.id || market}-${index}`} className={`px-2.5 py-2 ${showGold ? 'bg-[#FBF6E8] font-semibold text-[#735B31]' : 'text-[#343832]'}`}>
-                          {entry ? (
-                            <div className="flex flex-col gap-0.5">
-                              <span>{row.format(value)}</span>
-                              {showLowestSpend && <span className="text-[9px] font-medium text-[#6B7280]">Lowest spend</span>}
-                            </div>
-                          ) : (
-                            <button type="button" onClick={() => onAnalyzeMarket(market)} className="text-left text-[9px] font-medium text-[#416A54] hover:underline">
-                              No Analysis Yet - Analyze
-                            </button>
-                          )}
+                          <div className="flex flex-col gap-0.5">
+                            <span>{row.format(value)}</span>
+                            {showLowestSpend && <span className="text-[9px] font-medium text-[#6B7280]">Lowest spend</span>}
+                          </div>
                         </td>
                       );
                     })}
@@ -630,18 +570,14 @@ export default function MarketComparison({
                   const entry = getSelectedEntry(market, index);
                   return (
                     <td key={`${entry?.id || market}-${index}`} className="px-2.5 py-2">
-                      {entry ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button type="button" onClick={() => onReopenAnalysis(entry, '/recommendations')} className="inline-flex items-center gap-1 font-semibold text-[#315D4A] hover:underline">
-                            View Recommendations <ArrowRight size={11} />
-                          </button>
-                          <button type="button" onClick={() => onReopenAnalysis(entry, '/results')} className="inline-flex items-center gap-1 rounded-full border border-[#DAD7D1] bg-white px-2 py-1 font-medium text-[#454A44] hover:bg-[#F5F3EC]">
-                            Reopen
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-[#A0A39D]">—</span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" onClick={() => onReopenAnalysis(entry, '/recommendations')} className="inline-flex items-center gap-1 font-semibold text-[#315D4A] hover:underline">
+                          View Recommendations <ArrowRight size={11} />
+                        </button>
+                        <button type="button" onClick={() => onReopenAnalysis(entry, '/results')} className="inline-flex items-center gap-1 rounded-full border border-[#DAD7D1] bg-white px-2 py-1 font-medium text-[#454A44] hover:bg-[#F5F3EC]">
+                          Reopen
+                        </button>
+                      </div>
                     </td>
                   );
                 })}
@@ -650,6 +586,7 @@ export default function MarketComparison({
           </table>
         </div>
       </section>
+      )}
 
       <footer className="sticky bottom-0 z-10 -mx-4 mt-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#E7E4DE] bg-[#FAF9F6]/95 px-4 py-2.5 backdrop-blur-sm md:-mx-5 md:px-5">
         <button type="button" onClick={onBack} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] font-medium text-[#3A3A3A] hover:bg-[#F8F7F4]">

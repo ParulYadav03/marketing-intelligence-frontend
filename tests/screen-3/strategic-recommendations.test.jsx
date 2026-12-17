@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
 import {
@@ -40,6 +40,13 @@ const chinaAnalysis = {
   kpis: { total_spend: 100, total_revenue: 200, total_conversions: 4, roi: 100 },
   channel_breakdown: [
     { channel: 'Search', spend: 100, revenue: 200, roi: 100, conversions: 4 },
+    { channel: 'Meta', spend: 80, revenue: 96, roi: 20, conversions: 2 },
+    { channel: 'Email', spend: 40, revenue: 80, roi: 100, conversions: 2 },
+    { channel: 'YouTube', spend: 60, revenue: 90, roi: 50, conversions: 3 },
+  ],
+  campaign_breakdown: [
+    { campaign: 'Search Brand', channel: 'Search', spend: 60, revenue: 150, roi: 150, conversions: 3 },
+    { campaign: 'Search Generic', channel: 'Search', spend: 40, revenue: 50, roi: 25, conversions: 1 },
   ],
 };
 
@@ -50,6 +57,9 @@ const chileAnalysis = {
   kpis: { total_spend: 400, total_revenue: 1000, total_conversions: 8, roi: 150 },
   channel_breakdown: [
     { channel: 'Email', spend: 400, revenue: 1000, roi: 150, conversions: 8 },
+    { channel: 'Meta', spend: 80, revenue: 120, roi: 50, conversions: 2 },
+    { channel: 'Search', spend: 60, revenue: 90, roi: 50, conversions: 1 },
+    { channel: 'YouTube', spend: 50, revenue: 75, roi: 50, conversions: 1 },
   ],
 };
 
@@ -77,43 +87,30 @@ function seedApp({ market = 'China' } = {}) {
 }
 
 function makeRecommendations(analysis) {
-  const channel = analysis.channel_breakdown[0]?.channel || 'Search';
-  return [
-    {
-      id: `${analysis.market}-rec-1`,
-      title: `${analysis.market} Scale ${channel}`,
+  const channels = analysis.channel_breakdown.slice(0, 4);
+  return channels.map((channelMetrics, index) => {
+    const channel = channelMetrics.channel || 'Search';
+    const titles = ['Scale', 'Maintain', 'Review', 'Validate'];
+    const priorities = ['High', 'Medium', 'Low', 'Medium'];
+    const reasons = [
+      'Prioritize the channel with the strongest observed conversion intent.',
+      'Maintain the current evidence-backed campaign structure.',
+      'Review performance before reallocating budget.',
+      'Validate creative before adjusting the campaign mix.',
+    ];
+    return {
+      id: `${analysis.market}-rec-${index + 1}`,
+      title: `${analysis.market} ${titles[index]} ${channel}`,
       channel,
-      priority: 'High',
-      spend: 999,
-      revenue: 999,
-      roi: 999,
-      conversions: 999,
+      priority: priorities[index],
+      spend: channelMetrics.spend,
+      revenue: channelMetrics.revenue,
+      roi: channelMetrics.roi,
+      conversions: channelMetrics.conversions,
       estimated_impact: '$999 unverified revenue',
-      reason: 'Prioritize the channel with the strongest observed conversion intent.',
-    },
-    {
-      id: `${analysis.market}-rec-2`,
-      title: `${analysis.market} Maintain ${channel}`,
-      channel,
-      priority: 'Medium',
-      spend: 999,
-      reason: 'Maintain the current evidence-backed campaign structure.',
-    },
-    {
-      id: `${analysis.market}-rec-3`,
-      title: `${analysis.market} Review ${channel}`,
-      channel,
-      priority: 'Low',
-      reason: 'Review performance before reallocating budget.',
-    },
-    {
-      id: `${analysis.market}-rec-4`,
-      title: `${analysis.market} Validate creative`,
-      channel,
-      priority: 'Medium',
-      reason: 'Validate creative before adjusting the campaign mix.',
-    },
-  ];
+      reason: reasons[index],
+    };
+  });
 }
 
 describe('Screen 3 - Strategic Recommendations & Strategy Tool', () => {
@@ -251,6 +248,128 @@ describe('Screen 3 - Strategic Recommendations & Strategy Tool', () => {
       'China-rec-1': 'rejected',
       'China-rec-3': 'later',
     });
+  });
+
+  it('shows saving only on the chosen decision and ignores a conflicting click on that card', async () => {
+    let resolveDecision;
+    const pendingDecision = new Promise((resolve) => {
+      resolveDecision = resolve;
+    });
+    saveRecommendationStatus.mockReturnValue(pendingDecision);
+    render(<App />);
+
+    const cards = await screen.findAllByTestId('recommendation-card');
+    const firstCard = cards[0];
+    fireEvent.click(within(firstCard).getByRole('button', { name: 'Approve' }));
+
+    const savingButton = within(firstCard).getByRole('button', { name: 'Saving...' });
+    expect(savingButton.disabled).toBe(true);
+    expect(within(firstCard).getByRole('button', { name: 'Reject' }).disabled).toBe(false);
+    expect(within(firstCard).getByRole('button', { name: 'Later' }).disabled).toBe(false);
+    expect(within(cards[1]).queryByRole('button', { name: 'Saving...' })).toBeNull();
+
+    fireEvent.click(within(firstCard).getByRole('button', { name: 'Reject' }));
+    expect(saveRecommendationStatus).toHaveBeenCalledTimes(1);
+    expect(within(firstCard).getByRole('button', { name: 'Saving...' })).toBe(savingButton);
+
+    await act(async () => {
+      resolveDecision({ success: true, saved: true });
+      await pendingDecision;
+    });
+
+    expect(await within(firstCard).findByRole('button', { name: 'Approved' })).toBeTruthy();
+    expect(within(firstCard).getByRole('button', { name: 'Reject' }).disabled).toBe(false);
+    expect(within(firstCard).getByRole('button', { name: 'Later' }).disabled).toBe(false);
+  });
+
+  it('shows saving only on Reject while its decision is pending', async () => {
+    let resolveDecision;
+    const pendingDecision = new Promise((resolve) => {
+      resolveDecision = resolve;
+    });
+    saveRecommendationStatus.mockReturnValue(pendingDecision);
+    render(<App />);
+
+    const card = (await screen.findAllByTestId('recommendation-card'))[0];
+    fireEvent.click(within(card).getByRole('button', { name: 'Reject' }));
+
+    expect(within(card).getByRole('button', { name: 'Saving...' }).disabled).toBe(true);
+    expect(within(card).getByRole('button', { name: 'Approve' }).disabled).toBe(false);
+    expect(within(card).getByRole('button', { name: 'Later' }).disabled).toBe(false);
+
+    await act(async () => {
+      resolveDecision({ success: true, saved: true });
+      await pendingDecision;
+    });
+    expect(await within(card).findByRole('button', { name: 'Rejected' })).toBeTruthy();
+  });
+
+  it('uses a separate Approve All loading state from history saving', async () => {
+    const resolveDecisions = [];
+    saveRecommendationStatus.mockImplementation(() => new Promise((resolve) => {
+      resolveDecisions.push(resolve);
+    }));
+    render(<App />);
+    await screen.findAllByTestId('recommendation-card');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve All' }));
+    expect(screen.getByRole('button', { name: 'Approving...' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Save to Analysis History' }).disabled).toBe(false);
+
+    await act(async () => {
+      resolveDecisions.forEach((resolve) => resolve({ success: true, saved: true }));
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole('button', { name: 'All Reviewed' })).toBeTruthy();
+  });
+
+  it('filters duplicate recommendation figures and explains when no distinct option remains', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const [first] = makeRecommendations(chinaAnalysis);
+    getRecommendations.mockResolvedValueOnce({
+      recommendations: [
+        first,
+        { ...first, title: 'Duplicate Google recommendation' },
+      ],
+    });
+    render(<App />);
+
+    expect(await screen.findAllByTestId('recommendation-card')).toHaveLength(1);
+    expect(screen.getByText('China Scale Search')).toBeTruthy();
+    expect(screen.queryByText('Duplicate Google recommendation')).toBeNull();
+    expect(screen.getByText('No more distinct recommendations are available for this analysis.')).toBeTruthy();
+    expect(warn).toHaveBeenCalledWith(
+      'Duplicate recommendation filtered',
+      expect.objectContaining({ channel: 'search' }),
+    );
+  });
+
+  it('keeps recommendations when their supporting channel figures differ', async () => {
+    const [first, second] = makeRecommendations(chinaAnalysis);
+    getRecommendations.mockResolvedValueOnce({ recommendations: [first, second] });
+    render(<App />);
+
+    expect(await screen.findAllByTestId('recommendation-card')).toHaveLength(2);
+    expect(screen.getByText('China Scale Search')).toBeTruthy();
+    expect(screen.getByText('China Maintain Meta')).toBeTruthy();
+  });
+
+  it('uses grounded campaign figures to keep distinct same-channel recommendations', async () => {
+    const [recommendation] = makeRecommendations(chinaAnalysis);
+    getRecommendations.mockResolvedValueOnce({
+      recommendations: [
+        { ...recommendation, id: 'brand-search', title: 'Scale Brand Search', campaign: 'Search Brand' },
+        { ...recommendation, id: 'generic-search', title: 'Review Generic Search', campaign: 'Search Generic' },
+      ],
+    });
+    render(<App />);
+
+    const cards = await screen.findAllByTestId('recommendation-card');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('ROI: 150.00%');
+    expect(cards[0].textContent).toContain('$60.00');
+    expect(cards[1].textContent).toContain('ROI: 25.00%');
+    expect(cards[1].textContent).toContain('$40.00');
   });
 
   it('filters cards by status and approves all pending recommendations', async () => {

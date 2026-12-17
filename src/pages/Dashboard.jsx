@@ -18,9 +18,11 @@ import {
 import {
   formatContentSummary,
   getAnalysisContentHash,
+  getAnalysisDatasetFingerprint,
   getAnalysisSummary,
   getOverlapRatio,
 } from '../utils/analysisFingerprint';
+import { deduplicateRecommendations } from '../utils/recommendationFingerprint';
 import { createSampleMarketingCsv } from '../utils/sampleMarketingCsv';
 import {
   createAnalysisScopeId,
@@ -137,10 +139,75 @@ function getStoredHistory() {
   return Array.isArray(parsed) ? parsed : [];
 }
 
+function getHistoryDecisionStatuses(entry) {
+  return {
+    ...(entry?.analysis?.recommendation_statuses || {}),
+    ...(entry?.recommendation_statuses || {}),
+    ...(entry?.recommendationStatuses || {}),
+  };
+}
+
+function mergeHistoryEntries(entries) {
+  const oldestFirst = [...entries].sort((a, b) => (
+    new Date(a?.createdAt || 0).getTime() - new Date(b?.createdAt || 0).getTime()
+  ));
+  const merged = [];
+  oldestFirst.forEach((entry) => {
+    if (!entry?.id) return;
+    const fingerprint = getAnalysisDatasetFingerprint(entry);
+    const duplicateIndex = merged.findIndex((candidate) =>
+      String(candidate.id) === String(entry.id) ||
+      Boolean(fingerprint && fingerprint === getAnalysisDatasetFingerprint(candidate)),
+    );
+    if (duplicateIndex < 0) {
+      merged.push(entry);
+      return;
+    }
+
+    const previous = merged[duplicateIndex];
+    const statuses = {
+      ...getHistoryDecisionStatuses(previous),
+      ...getHistoryDecisionStatuses(entry),
+    };
+    const chatMessages = Array.isArray(entry.chatMessages) && entry.chatMessages.length
+      ? entry.chatMessages
+      : previous.chatMessages || [];
+    const mergedEntry = {
+      ...previous,
+      ...entry,
+      mergedIds: [...new Set([
+        ...(previous.mergedIds || [previous.id]),
+        ...(entry.mergedIds || [entry.id]),
+      ].map(String))],
+      recommendationStatuses: statuses,
+      recommendation_statuses: statuses,
+      recommendationsSavedAt: entry.recommendationsSavedAt || previous.recommendationsSavedAt,
+      chatMessages,
+      persisted: Boolean(previous.persisted || entry.persisted),
+      analysis: {
+        ...previous.analysis,
+        ...entry.analysis,
+        ...(Object.keys(statuses).length ? { recommendation_statuses: statuses } : {}),
+      },
+    };
+    merged[duplicateIndex] = mergedEntry;
+  });
+  return merged
+    .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+    .slice(0, 20);
+}
+
 function saveHistoryEntry(entry) {
   if (!entry) return [];
   const current = getStoredHistory();
-  const next = [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, 20);
+  const fingerprint = getAnalysisDatasetFingerprint(entry);
+  const isDatasetUpdate = Boolean(fingerprint && current.some(
+    (item) => getAnalysisDatasetFingerprint(item) === fingerprint,
+  ));
+  const entryToSave = isDatasetUpdate
+    ? { ...entry, createdAt: new Date().toISOString() }
+    : entry;
+  const next = mergeHistoryEntries([entryToSave, ...current]);
   localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(next));
   return next;
 }
@@ -362,12 +429,16 @@ function getCampaignLabel(entry) {
     .replace(/[_-]+/g, ' ');
 }
 
-function normalizeRecommendations(payload) {
+function normalizeRecommendations(payload, channelData = [], campaignData = []) {
   const list = payload?.recommendations ?? payload?.data ?? payload;
   if (!Array.isArray(list)) {
     throw new Error('AI did not return a valid recommendations list.');
   }
-  return list;
+  const distinct = deduplicateRecommendations(list, channelData, campaignData);
+  return {
+    recommendations: distinct,
+    hasFilteredDuplicates: distinct.length < list.length,
+  };
 }
 
 function validateMarketIcpResponse(payload) {
@@ -450,6 +521,61 @@ function getUngroundedNumbers(answer, evidence) {
   }, []);
 }
 
+async function generateComparisonSynthesis(entries) {
+  const selectedAnalyses = entries.map((entry) => {
+    const spend = entry.normalized?.kpis?.totalSpend;
+    const revenue = entry.normalized?.kpis?.totalRevenue;
+    return {
+      market: entry.market || entry.analysis?.market || 'Unknown',
+      kpis: {
+        spend: spend ?? null,
+        revenue: revenue ?? null,
+        roi: hasNumericValue(spend) && hasNumericValue(revenue)
+          ? Number(spend) === 0 ? 0 : ((Number(revenue) - Number(spend)) / Number(spend)) * 100
+          : null,
+        conversions: entry.normalized?.kpis?.conversions ?? null,
+        clicks: entry.normalized?.kpis?.clicks ?? null,
+        impressions: entry.normalized?.kpis?.impressions ?? null,
+      },
+    };
+  });
+  const evidence = { selected_analyses: selectedAnalyses };
+  const selectedMarkets = new Set(selectedAnalyses.map((entry) => getMarketKey(entry.market)));
+  const response = await askQuestion(
+    'Write a concise executive synthesis comparing only the selected analyses. Use only the supplied KPI values, do not invent figures, and do not mention other markets.',
+    {
+      market: selectedAnalyses.map((entry) => entry.market).join(' vs '),
+      analysis: evidence,
+    },
+  );
+  const answer = typeof response === 'string'
+    ? response
+    : String(response?.answer || response?.response || response?.message || '');
+  if (!answer.trim()) throw new Error('AI returned an empty synthesis.');
+
+  const unverifiedNumbers = getUngroundedNumbers(answer, evidence);
+  if (unverifiedNumbers.length) {
+    console.warn('Market comparison synthesis contains unverified numbers.', {
+      numbers: unverifiedNumbers,
+    });
+    throw new Error('Synthesis contains unverified numbers.');
+  }
+  const marketAliases = {
+    China: ['China'],
+    Chile: ['Chile'],
+    'United States': ['United States', 'USA', 'US'],
+    'United Kingdom (London)': ['United Kingdom', 'UK', 'London'],
+  };
+  const mentionsUnselectedMarket = Object.entries(marketAliases).some(([market, aliases]) =>
+    !selectedMarkets.has(market) &&
+    aliases.some((alias) => new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(answer)),
+  );
+  if (mentionsUnselectedMarket) {
+    throw new Error('Synthesis mentions a market outside the selected analyses.');
+  }
+  return answer;
+}
+
 function formatDateRangeLabel(range) {
   if (!range?.start || !range?.end) return '';
   return getDateRange([range.start, range.end])?.label ?? '';
@@ -520,12 +646,12 @@ export default function Dashboard({
   const chatRequestInFlightRef = useRef(false);
   const [analysisHistory, setAnalysisHistory] = useState(() => {
     const items = getStoredHistory();
-    return items.map((item) => {
+    return mergeHistoryEntries(items.map((item) => {
       const analysis = item?.analysis || item;
       const contentHash = item?.contentHash || getAnalysisContentHash(analysis);
       const contentSummary = item?.contentSummary || getAnalysisSummary(analysis);
       return { ...item, contentHash, contentSummary, analysis: { ...(analysis || {}), contentHash } };
-    });
+    }));
   });
   const [compareIds, setCompareIds] = useState([]);
   const [analysisToDelete, setAnalysisToDelete] = useState(null);
@@ -535,6 +661,19 @@ export default function Dashboard({
   useEffect(() => {
     onHistoryCountChange(analysisHistory.length);
   }, [analysisHistory.length, onHistoryCountChange]);
+
+  useEffect(() => {
+    const stored = getStoredHistory();
+    const normalized = mergeHistoryEntries(stored.map((item) => {
+      const analysis = item?.analysis || item;
+      const contentHash = item?.contentHash || getAnalysisContentHash(analysis);
+      const contentSummary = item?.contentSummary || getAnalysisSummary(analysis);
+      return { ...item, contentHash, contentSummary, analysis: { ...(analysis || {}), contentHash } };
+    }));
+    if (JSON.stringify(normalized) !== JSON.stringify(stored)) {
+      localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(normalized));
+    }
+  }, []);
 
   useEffect(() => {
     if (!deleteToast) return undefined;
@@ -572,17 +711,8 @@ export default function Dashboard({
               persisted: true,
             };
           });
-          setAnalysisHistory((prev) => {
-            const byId = new Map();
-            [...mapped, ...prev].forEach((item) => {
-              if (!item?.id) return;
-              const previous = byId.get(item.id);
-              byId.set(item.id, {
-                ...item,
-                persisted: Boolean(item.persisted || previous?.persisted),
-              });
-            });
-            const merged = Array.from(byId.values()).slice(0, 20);
+          setAnalysisHistory((previous) => {
+            const merged = mergeHistoryEntries([...mapped, ...previous]);
             localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(merged));
             return merged;
           });
@@ -642,6 +772,7 @@ export default function Dashboard({
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [loadingMarketIcp, setLoadingMarketIcp] = useState(false);
   const [recommendationError, setRecommendationError] = useState('');
+  const [hasFilteredDuplicateRecommendations, setHasFilteredDuplicateRecommendations] = useState(false);
   const [recommendationRetryCount, setRecommendationRetryCount] = useState(0);
   const [loadedRecommendationScopes, setLoadedRecommendationScopes] = useState({});
   const [recommendationStatusErrors, setRecommendationStatusErrors] = useState({});
@@ -751,15 +882,28 @@ export default function Dashboard({
         });
       }
 
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: answer,
-          hasVerificationWarning: unverifiedNumbers.length > 0,
-          ...(unverifiedNumbers.length > 0 ? { retryQuestion: question, retryAnalysis } : {}),
-        },
-      ]);
+      const assistantMessage = {
+        role: 'assistant',
+        content: answer,
+        hasVerificationWarning: unverifiedNumbers.length > 0,
+        ...(unverifiedNumbers.length > 0 ? { retryQuestion: question, retryAnalysis } : {}),
+      };
+      const nextChatMessages = isRetry
+        ? [...chatMessages, assistantMessage]
+        : [...chatMessages, { role: 'user', content: question }, assistantMessage];
+      setChatMessages(nextChatMessages);
+      const chatAnalysisScope = getAnalysisScope(analysis);
+      if (chatAnalysisScope) {
+        setAnalysisHistory((previous) => {
+          const next = previous.map((entry) =>
+            entry.id === chatAnalysisScope || getAnalysisScope(entry.analysis) === chatAnalysisScope
+              ? { ...entry, chatMessages: nextChatMessages }
+              : entry,
+          );
+          localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(next));
+          return next;
+        });
+      }
     } catch (error) {
       console.error('Ask AI failed:', error);
       if (routeStep !== 2) setChatError('Something went wrong, please retry');
@@ -938,6 +1082,7 @@ export default function Dashboard({
       setLoadingMarketIcp(true);
       setRecommendationError('');
       setRecommendations([]);
+      setHasFilteredDuplicateRecommendations(false);
       setMarketIcpData(null);
       setMarketIcpError('');
       console.log('Loading recommendations and market ICP:', { analysis: insightsForRecs, market: requestMarket });
@@ -945,7 +1090,16 @@ export default function Dashboard({
       const loadRecommendations = async () => {
         try {
           const result = await getRecommendations(insightsForRecs, null, requestMarket);
-          if (!cancelled) setRecommendations(normalizeRecommendations(result));
+          if (!cancelled) {
+            const evidence = normalizeInsights(insightsForRecs);
+            const normalizedRecommendations = normalizeRecommendations(
+              result,
+              evidence.channelData || [],
+              evidence.campaignData || [],
+            );
+            setRecommendations(normalizedRecommendations.recommendations);
+            setHasFilteredDuplicateRecommendations(normalizedRecommendations.hasFilteredDuplicates);
+          }
         } catch (error) {
           console.error('Recommendations load error:', error);
           if (!cancelled) {
@@ -1575,11 +1729,6 @@ export default function Dashboard({
     return `${n.toFixed(2)}%`;
   };
 
-  const formatComparisonValue = (value) =>
-    hasNumericValue(value)
-      ? Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })
-      : 'N/A';
-
   const exportHistoryCsv = (entries = analysisHistory) => {
     setExportError('');
     if (entries.length === 0) {
@@ -1654,17 +1803,12 @@ export default function Dashboard({
     setExportError('');
     setRecommendations([]);
     setMarketIcpData(null);
-    setChatMessages([]);
+    setChatMessages(Array.isArray(entry.chatMessages) ? entry.chatMessages : []);
     setChatError('');
     storeAnalysis(analysis);
     onDatasetAvailabilityChange(true);
     setHistoryOpen(false);
     navigate(destination);
-  };
-
-  const handleAnalyzeMarket = (market) => {
-    setSelectedMarket(market);
-    navigate('/upload');
   };
 
   const handleDeleteAnalysis = async () => {
@@ -1734,29 +1878,45 @@ export default function Dashboard({
 
   const [compareError, setCompareError] = useState('');
 
+  const getHistoryMarketLabel = (entry) => {
+    const market = getMarketKey(entry.market || entry.analysis?.market);
+    const sameMarket = analysisHistory.filter(
+      (candidate) => getMarketKey(candidate.market || candidate.analysis?.market) === market,
+    );
+    if (sameMarket.length < 2) return market;
+    const index = sameMarket.findIndex((candidate) => String(candidate.id) === String(entry.id));
+    return `${market} (${index + 1})`;
+  };
+
+  const getDuplicateSelectionWarning = (first, second) => {
+    const fileName = first.fileName || second.fileName || 'Uploaded data';
+    return `${getHistoryMarketLabel(first)} and ${getHistoryMarketLabel(second)} are the same dataset (${fileName}). Please select a different market or file to compare.`;
+  };
+
   const toggleCompare = (id) => {
     setCompareIds((prev) => {
-      if (prev.includes(id)) {
+      const selectedId = String(id);
+      if (prev.some((value) => String(value) === selectedId)) {
         setCompareError('');
-        return prev.filter((x) => x !== id);
+        return prev.filter((value) => String(value) !== selectedId);
       }
-      if (prev.length >= 4) return prev;
-      const next = [...prev, id];
-      // content-hash duplicate check
-      const selected = next.map((x) => analysisHistory.find((h) => String(h.id) === String(x))).filter(Boolean);
-      const seen = new Map();
-      for (const item of selected) {
-        const hash = item.contentHash || getAnalysisContentHash(item.analysis);
-        if (!hash) continue;
-        if (seen.has(hash)) {
-          const original = seen.get(hash);
-          setCompareError(`Duplicate file detected - Same content as "${original.fileName || 'selected analysis'}". Comparison not allowed.`);
-          return next; // keep selection visible so user sees red badge, but compare will be blocked
-        }
-        seen.set(hash, item);
+      if (prev.length >= 4) {
+        setCompareError('Maximum 4 saved analyses can be compared.');
+        return prev;
       }
+
+      const candidate = analysisHistory.find((entry) => String(entry.id) === selectedId);
+      const candidateFingerprint = getAnalysisDatasetFingerprint(candidate);
+      const duplicate = candidateFingerprint && prev
+        .map((selected) => analysisHistory.find((entry) => String(entry.id) === String(selected)))
+        .find((entry) => entry && getAnalysisDatasetFingerprint(entry) === candidateFingerprint);
+      if (duplicate) {
+        setCompareError(getDuplicateSelectionWarning(duplicate, candidate));
+        return prev;
+      }
+
       setCompareError('');
-      return next;
+      return [...prev, selectedId];
     });
   };
 
@@ -1766,7 +1926,7 @@ export default function Dashboard({
   const duplicateHashGroups = (() => {
     const map = new Map();
     selectedHistoryItems.forEach((item) => {
-      const hash = item.contentHash || getAnalysisContentHash(item.analysis);
+      const hash = getAnalysisDatasetFingerprint(item);
       if (!hash) return;
       if (!map.has(hash)) map.set(hash, []);
       map.get(hash).push(item);
@@ -1791,8 +1951,8 @@ export default function Dashboard({
       for (let j = i + 1; j < selectedHistoryItems.length; j++) {
         const a = selectedHistoryItems[i];
         const b = selectedHistoryItems[j];
-        const ha = a.contentHash || getAnalysisContentHash(a.analysis);
-        const hb = b.contentHash || getAnalysisContentHash(b.analysis);
+        const ha = getAnalysisDatasetFingerprint(a);
+        const hb = getAnalysisDatasetFingerprint(b);
         if (ha && hb && ha === hb) continue;
         const ratio = getOverlapRatio(a.analysis, b.analysis);
         if (ratio >= 0.8) {
@@ -1813,27 +1973,6 @@ export default function Dashboard({
     navigate('/market-comparison', { state: { historyComparisonIds: compareIds } });
   };
 
-  const compareItems = compareIds
-    .map((id) => analysisHistory.find((item) => item.id === id))
-    .filter(Boolean)
-    .slice(0, 2);
-  const compareA = compareItems[0] ? normalizeInsights(compareItems[0].analysis) : null;
-  const compareB = compareItems[1] ? normalizeInsights(compareItems[1].analysis) : null;
-  const compareRows = compareA && compareB
-    ? [
-        ['Revenue', compareA.kpis?.totalRevenue, compareB.kpis?.totalRevenue],
-        ['Spend', compareA.kpis?.totalSpend, compareB.kpis?.totalSpend],
-        ['ROI', compareA.kpis?.roi, compareB.kpis?.roi],
-        ['Conversions', compareA.kpis?.conversions, compareB.kpis?.conversions],
-        ['CTR', compareA.kpis?.ctr, compareB.kpis?.ctr],
-        ['Cost per conversion', compareA.kpis?.costPerConversion, compareB.kpis?.costPerConversion],
-      ].map(([label, a, b]) => {
-        const na = Number(a);
-        const nb = Number(b);
-        const valid = hasNumericValue(a) && hasNumericValue(b);
-        return { label, a, b, delta: valid ? nb - na : null };
-      })
-    : [];
   const sortedHistory = [...analysisHistory].sort(
     (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime(),
   );
@@ -1854,7 +1993,10 @@ export default function Dashboard({
   }));
   const historyComparisonAnalyses = Array.isArray(location.state?.historyComparisonIds)
     ? location.state.historyComparisonIds
-        .map((id) => comparisonAnalyses.find((entry) => String(entry.id) === String(id)))
+        .map((id) => comparisonAnalyses.find((entry) =>
+          String(entry.id) === String(id) ||
+          entry.mergedIds?.some((mergedId) => String(mergedId) === String(id)),
+        ))
         .filter(Boolean)
     : null;
   const currentAnalysisScope = getAnalysisScope(analysisRaw);
@@ -1882,28 +2024,6 @@ export default function Dashboard({
     return { approved, rejected, later, pending };
   };
 
-
-  const duplicateGuardRef = useRef('');
-  useEffect(() => {
-    if (activeStep !== 4) return;
-    const ids = Array.isArray(location.state?.historyComparisonIds) ? location.state.historyComparisonIds.map(String).join(',') : '';
-    if (!ids) { duplicateGuardRef.current = ''; return; }
-    if (!Array.isArray(historyComparisonAnalyses) || historyComparisonAnalyses.length < 2) return;
-    const seen = new Map();
-    for (const item of historyComparisonAnalyses) {
-      const hash = item.contentHash || getAnalysisContentHash(item.analysis);
-      if (!hash) continue;
-      if (seen.has(hash)) {
-        if (duplicateGuardRef.current === ids) return;
-        duplicateGuardRef.current = ids;
-        setDeleteToast({ type: 'error', message: 'Cannot compare duplicate files' });
-        navigate('/history', { replace: true, state: {} });
-        return;
-      }
-      seen.set(hash, item);
-    }
-    duplicateGuardRef.current = '';
-  }, [activeStep, location.state, historyComparisonAnalyses, navigate]);
 
   useEffect(() => {
     if (!sidebarAction?.type) return;
@@ -2020,7 +2140,7 @@ export default function Dashboard({
                 </thead>
                 <tbody>
                   {analysisHistory.map((item) => {
-                    const selectedForCompare = compareIds.includes(item.id);
+                    const selectedForCompare = compareIds.some((id) => String(id) === String(item.id));
                     const isDeleting = Boolean(deletingAnalysisIds[String(item.id)]);
                     return (
                       <tr key={item.id} className="border-b border-[#EFEEEA] align-middle">
@@ -2031,7 +2151,7 @@ export default function Dashboard({
                         <td className="px-2 py-3">
                           <div className="flex flex-wrap gap-2">
                             <button type="button" onClick={() => handleReopenAnalysis(item)} className="rounded-lg border border-[#CFE0D6] bg-[#F3F8F5] px-2.5 py-1.5 text-xs font-semibold text-[#1E3A2F] hover:bg-[#EAF2EC]">Reopen</button>
-                            <button type="button" onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= 4} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>{selectedForCompare ? 'Selected' : 'Compare'}</button>
+                            <button type="button"                             onClick={() => toggleCompare(String(item.id))} disabled={!selectedForCompare && compareIds.length >= 4} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>{selectedForCompare ? 'Selected' : 'Compare'}</button>
                             <button
                               type="button"
                               aria-label={isDeleting ? `Deleting analysis ${item.fileName || 'Uploaded data'}` : `Delete analysis ${item.fileName || 'Uploaded data'}`}
@@ -2052,33 +2172,6 @@ export default function Dashboard({
             </div>
           )}
 
-          {compareItems.length === 2 && (
-            <div className="mt-5 rounded-xl border border-[#E8E5DF] bg-[#FAF9F6] p-4">
-              <h4 className="text-sm font-semibold text-[#1C1C1C]">Comparison (A vs B)</h4>
-              <p className="mt-1 text-xs text-[#7B7F86]">A: {compareItems[0].fileName} ({compareItems[0].market}) · B: {compareItems[1].fileName} ({compareItems[1].market})</p>
-              <div className="mt-3 overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[#E8E5DF] text-xs uppercase tracking-[0.06em] text-[#8A8F96]">
-                      <th className="px-2 py-2">KPI</th><th className="px-2 py-2">A</th><th className="px-2 py-2">B</th><th className="px-2 py-2">Difference (B - A)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {compareRows.map((row) => (
-                      <tr key={row.label} className="border-b border-[#EFEEEA]">
-                        <td className="px-2 py-2 font-medium text-[#2B2B2B]">{row.label}</td>
-                        <td className="px-2 py-2 text-[#7B7F86]">{formatComparisonValue(row.a)}</td>
-                        <td className="px-2 py-2 text-[#7B7F86]">{formatComparisonValue(row.b)}</td>
-                        <td className={`px-2 py-2 font-medium ${row.delta == null ? 'text-[#7B7F86]' : row.delta > 0 ? 'text-[#2E7D5B]' : row.delta < 0 ? 'text-[#C2413A]' : 'text-[#7B7F86]'}`}>
-                          {row.delta == null ? 'N/A' : `${row.delta > 0 ? '+' : ''}${row.delta.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
         </section>
       )}
 
@@ -2395,6 +2488,7 @@ export default function Dashboard({
           ) : (
             <RecommendationsSection
               key={analysisScope}
+              hasFilteredDuplicates={hasFilteredDuplicateRecommendations}
               statusError={recommendationStatusErrors[analysisScope] || ''}
               statuses={recommendationStatusesByScope[analysisScope] ?? {}}
               onStatusChange={async (recommendationId, status) => {
@@ -2430,6 +2524,7 @@ export default function Dashboard({
               marketIcpLoading={loadingMarketIcp}
               marketIcpError={marketIcpError}
               channelData={simulatorInsights?.channelData || []}
+              campaignData={simulatorInsights?.campaignData || []}
               simulatorData={simulatorData}
               market={selectedMarket || analysisRaw?.market || ''}
               kpis={filteredKpis || displayInsights?.kpis || {}}
@@ -2457,6 +2552,7 @@ export default function Dashboard({
                   ),
                   recommendationStatuses: statuses,
                   recommendationsSavedAt: new Date().toISOString(),
+                  chatMessages,
                 };
                 setAnalysisHistory(saveHistoryEntry(historyEntry));
                 navigate('/history');
@@ -2485,7 +2581,8 @@ export default function Dashboard({
           analyses={comparisonAnalyses}
           initialAnalyses={historyComparisonAnalyses}
           onReopenAnalysis={handleReopenAnalysis}
-          onAnalyzeMarket={handleAnalyzeMarket}
+          onSelectionChange={setCompareIds}
+          onGenerateSynthesis={generateComparisonSynthesis}
           onBack={() => navigate(historyComparisonAnalyses?.length >= 2 ? '/history' : '/recommendations')}
           backLabel={historyComparisonAnalyses?.length >= 2 ? 'Back to Analysis History' : 'Back to Recommendations'}
           onHistory={() => navigate('/history')}
@@ -2549,6 +2646,7 @@ export default function Dashboard({
             </p>
           )}
 
+          {analysisHistory.length > 0 && (
           <section className="mt-9" aria-labelledby="market-comparison-heading">
             <div className="mb-2.5">
               <h2 id="market-comparison-heading" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#252A25]">
@@ -2614,6 +2712,7 @@ export default function Dashboard({
               })}
             </div>
           </section>
+          )}
 
           <section className="mt-9" aria-labelledby="saved-analysis-heading">
             <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
@@ -2639,12 +2738,12 @@ export default function Dashboard({
               <div className="rounded-xl border border-dashed border-[#DAD7D1] bg-white px-5 py-10 text-center">
                 <p className="text-[14px] font-medium text-[#343832]">No saved analyses yet</p>
                 <p className="mt-1 text-[12px] text-[#7B7F86]">Complete an analysis to see its campaign results and decisions here.</p>
-                <button type="button" onClick={handleStartOver} className="mt-4 rounded-lg bg-[#1E3A2F] px-3 py-2 text-[11px] font-medium text-white">Start an analysis</button>
+                  <button type="button" onClick={handleStartOver} className="mt-4 rounded-lg bg-[#1E3A2F] px-3 py-2 text-[11px] font-medium text-white">Go to Step 1</button>
               </div>
             ) : (
               <div className="space-y-3.5">
                 {sortedHistory.map((item) => {
-                  const selectedForCompare = compareIds.includes(item.id);
+                  const selectedForCompare = compareIds.some((id) => String(id) === String(item.id));
                   const isDuplicateSelection = duplicateIds.has(String(item.id));
                   const duplicateOfName = duplicateOfById.get(String(item.id));
                   const isDeleting = Boolean(deletingAnalysisIds[String(item.id)]);
@@ -2672,6 +2771,17 @@ export default function Dashboard({
                             <span className="truncate">{item.fileName || 'Uploaded data'}</span>
                           </p>
                         </div>
+
+                        {(() => {
+                          const kpis = normalizeInsights(item.analysis).kpis;
+                          return (
+                            <div className="grid min-w-[250px] grid-cols-3 gap-2 text-[10px]" aria-label={`${market} key KPIs`}>
+                              <div><p className="text-[#8A8F86]">Spend</p><p className="font-semibold text-[#30342F]">{formatHistoryMoney(kpis.totalSpend)}</p></div>
+                              <div><p className="text-[#8A8F86]">Revenue</p><p className="font-semibold text-[#30342F]">{formatHistoryMoney(kpis.totalRevenue)}</p></div>
+                              <div><p className="text-[#8A8F86]">ROI</p><p className="font-semibold text-[#30342F]">{formatRoi(kpis.roi)}</p></div>
+                            </div>
+                          );
+                        })()}
 
                         <div className="flex flex-wrap gap-1.5 xl:min-w-[275px] xl:justify-center">
                           {statusCounts ? (
@@ -2717,18 +2827,18 @@ export default function Dashboard({
             )}
           </section>
 
-          <div className={`sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 backdrop-blur-sm md:-mx-5 md:px-5 ${hasDuplicateSelection ? 'border-[#E6C6C2] bg-[#FFF6F5]/95' : 'border-[#E7E4DE] bg-[#FAF9F6]/95'}`}>
+          <div className={`sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 backdrop-blur-sm md:-mx-5 md:px-5 ${hasDuplicateSelection || compareError ? 'border-[#E6C6C2] bg-[#FFF6F5]/95' : 'border-[#E7E4DE] bg-[#FAF9F6]/95'}`}>
             <button type="button" onClick={() => navigate('/recommendations')} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] font-medium text-[#3A3A3A] hover:bg-[#FAF9F6]">
               <ArrowLeft size={14} />
               Back to Strategic Recommendations
             </button>
             <div className="flex flex-wrap items-center gap-3 justify-end">
-              {hasDuplicateSelection && (
+              {(hasDuplicateSelection || compareError) && (
                 <p role="alert" className="text-[12px] font-medium text-[#B0443A]">
                   ⚠️ {compareError || 'Duplicate file detected. Same content. Remove duplicate to compare.'}
                 </p>
               )}
-              <p className="text-[12px] font-medium text-[#555650]">{compareIds.length} of 4 selected</p>
+              <p className="text-[12px] font-medium text-[#555650]">{compareIds.length} selected</p>
               <button
                 type="button"
                 disabled={compareIds.length < 2 || hasDuplicateSelection}
@@ -2738,9 +2848,7 @@ export default function Dashboard({
               >
                 {hasDuplicateSelection
                   ? 'Remove duplicate to compare'
-                  : compareIds.length < 2
-                    ? 'Select at least 2 analyses to compare'
-                    : `Compare ${compareIds.length} selected analyses`}
+                  : `Compare Selected (${compareIds.length}) →`}
                 <ArrowRight size={14} />
               </button>
             </div>
@@ -2774,7 +2882,7 @@ export default function Dashboard({
               Delete analysis?
             </h2>
             <p className="mt-2 text-[13px] leading-5 text-[#62685F]">
-              Delete this analysis? This will also delete its decisions. This cannot be undone.
+              Are you sure? Delete this analysis and its decisions? This cannot be undone.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
