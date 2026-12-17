@@ -15,6 +15,12 @@ import {
   normalizeDateValue,
   parseInsightsCsv,
 } from '../utils/insightsData';
+import {
+  formatContentSummary,
+  getAnalysisContentHash,
+  getAnalysisSummary,
+  getOverlapRatio,
+} from '../utils/analysisFingerprint';
 import { createSampleMarketingCsv } from '../utils/sampleMarketingCsv';
 import {
   createAnalysisScopeId,
@@ -133,13 +139,17 @@ function makeHistoryEntry(analysisResult, insights, selectedMarket) {
   const scope = getAnalysisScope(analysisResult);
   const kpis = insights?.kpis || analysisResult?.kpis || {};
   const roi = kpis.roi ?? kpis.ROI ?? null;
+  const contentHash = getAnalysisContentHash(analysisResult);
+  const contentSummary = getAnalysisSummary(analysisResult);
   return {
     id: scope || `analysis-${Date.now()}`,
     market: analysisResult?.market || selectedMarket || 'Unknown',
     fileName: analysisResult?.file_name || analysisResult?.filename || analysisResult?.fileName || 'Uploaded data',
     createdAt: analysisResult?.created_at || new Date().toISOString(),
     roi,
-    analysis: analysisResult,
+    contentHash,
+    contentSummary,
+    analysis: { ...(analysisResult || {}), contentHash },
   };
 }
 
@@ -423,7 +433,15 @@ export default function Dashboard({
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyRef = useRef(null);
   const askAiRef = useRef(null);
-  const [analysisHistory, setAnalysisHistory] = useState(() => getStoredHistory());
+  const [analysisHistory, setAnalysisHistory] = useState(() => {
+    const items = getStoredHistory();
+    return items.map((item) => {
+      const analysis = item?.analysis || item;
+      const contentHash = item?.contentHash || getAnalysisContentHash(analysis);
+      const contentSummary = item?.contentSummary || getAnalysisSummary(analysis);
+      return { ...item, contentHash, contentSummary, analysis: { ...(analysis || {}), contentHash } };
+    });
+  });
   const [compareIds, setCompareIds] = useState([]);
   const [analysisToDelete, setAnalysisToDelete] = useState(null);
   const [deletingAnalysisIds, setDeletingAnalysisIds] = useState({});
@@ -455,13 +473,17 @@ export default function Dashboard({
           const mapped = rows.map((row) => {
             const analysis = row?.raw_response || row?.analysis || row;
             const insightsObj = normalizeInsights(analysis);
+            const contentHash = row?.contentHash || row?.content_hash || getAnalysisContentHash(analysis);
+            const contentSummary = row?.contentSummary || getAnalysisSummary(analysis);
             return {
               id: String(row?.id || getAnalysisScope(analysis) || `${row?.file_name || 'analysis'}-${row?.created_at || Math.random()}`),
               market: analysis?.market || row?.market || 'Unknown',
               fileName: row?.file_name || analysis?.file_name || analysis?.filename || 'Uploaded data',
               createdAt: row?.created_at || analysis?.created_at || new Date().toISOString(),
               roi: insightsObj?.kpis?.roi ?? row?.kpis?.roi ?? null,
-              analysis,
+              contentHash,
+              contentSummary,
+              analysis: { ...(analysis || {}), contentHash },
               persisted: true,
             };
           });
@@ -1459,16 +1481,84 @@ export default function Dashboard({
     }
   };
 
+  const [compareError, setCompareError] = useState('');
+
   const toggleCompare = (id) => {
     setCompareIds((prev) => {
-      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.includes(id)) {
+        setCompareError('');
+        return prev.filter((x) => x !== id);
+      }
       if (prev.length >= 4) return prev;
-      return [...prev, id];
+      const next = [...prev, id];
+      // content-hash duplicate check
+      const selected = next.map((x) => analysisHistory.find((h) => String(h.id) === String(x))).filter(Boolean);
+      const seen = new Map();
+      for (const item of selected) {
+        const hash = item.contentHash || getAnalysisContentHash(item.analysis);
+        if (!hash) continue;
+        if (seen.has(hash)) {
+          const original = seen.get(hash);
+          setCompareError(`Duplicate file detected - Same content as "${original.fileName || 'selected analysis'}". Comparison not allowed.`);
+          return next; // keep selection visible so user sees red badge, but compare will be blocked
+        }
+        seen.set(hash, item);
+      }
+      setCompareError('');
+      return next;
     });
   };
 
+  const selectedHistoryItems = compareIds
+    .map((id) => analysisHistory.find((item) => String(item.id) === String(id)))
+    .filter(Boolean);
+  const duplicateHashGroups = (() => {
+    const map = new Map();
+    selectedHistoryItems.forEach((item) => {
+      const hash = item.contentHash || getAnalysisContentHash(item.analysis);
+      if (!hash) return;
+      if (!map.has(hash)) map.set(hash, []);
+      map.get(hash).push(item);
+    });
+    return map;
+  })();
+  const hasDuplicateSelection = Array.from(duplicateHashGroups.values()).some((g) => g.length > 1);
+  const duplicateIds = new Set();
+  const duplicateOfById = new Map();
+  duplicateHashGroups.forEach((group) => {
+    if (group.length > 1) {
+      const [first, ...rest] = group;
+      rest.forEach((item) => {
+        duplicateIds.add(String(item.id));
+        duplicateOfById.set(String(item.id), first.fileName || 'selected analysis');
+      });
+    }
+  });
+  const overlapWarning = (() => {
+    if (hasDuplicateSelection || selectedHistoryItems.length < 2) return '';
+    for (let i = 0; i < selectedHistoryItems.length; i++) {
+      for (let j = i + 1; j < selectedHistoryItems.length; j++) {
+        const a = selectedHistoryItems[i];
+        const b = selectedHistoryItems[j];
+        const ha = a.contentHash || getAnalysisContentHash(a.analysis);
+        const hb = b.contentHash || getAnalysisContentHash(b.analysis);
+        if (ha && hb && ha === hb) continue;
+        const ratio = getOverlapRatio(a.analysis, b.analysis);
+        if (ratio >= 0.8) {
+          return `These files share ${Math.round(ratio * 100)}% same data - Results may overlap`;
+        }
+      }
+    }
+    return '';
+  })();
+
   const compareSelectedAnalyses = () => {
     if (compareIds.length < 2) return;
+    if (hasDuplicateSelection) {
+      setCompareError('Remove duplicate to compare');
+      return;
+    }
+    setCompareError('');
     navigate('/market-comparison', { state: { historyComparisonIds: compareIds } });
   };
 
@@ -1541,6 +1631,28 @@ export default function Dashboard({
     return { approved, rejected, later, pending };
   };
 
+
+  const duplicateGuardRef = useRef('');
+  useEffect(() => {
+    if (activeStep !== 4) return;
+    const ids = Array.isArray(location.state?.historyComparisonIds) ? location.state.historyComparisonIds.map(String).join(',') : '';
+    if (!ids) { duplicateGuardRef.current = ''; return; }
+    if (!Array.isArray(historyComparisonAnalyses) || historyComparisonAnalyses.length < 2) return;
+    const seen = new Map();
+    for (const item of historyComparisonAnalyses) {
+      const hash = item.contentHash || getAnalysisContentHash(item.analysis);
+      if (!hash) continue;
+      if (seen.has(hash)) {
+        if (duplicateGuardRef.current === ids) return;
+        duplicateGuardRef.current = ids;
+        setDeleteToast({ type: 'error', message: 'Cannot compare duplicate files' });
+        navigate('/history', { replace: true, state: {} });
+        return;
+      }
+      seen.set(hash, item);
+    }
+    duplicateGuardRef.current = '';
+  }, [activeStep, location.state, historyComparisonAnalyses, navigate]);
 
   useEffect(() => {
     if (!sidebarAction?.type) return;
@@ -2030,6 +2142,7 @@ export default function Dashboard({
           onBack={() => navigate(historyComparisonAnalyses?.length >= 2 ? '/history' : '/recommendations')}
           backLabel={historyComparisonAnalyses?.length >= 2 ? 'Back to Analysis History' : 'Back to Recommendations'}
           onHistory={() => navigate('/history')}
+          onChangeSelected={() => navigate('/history')}
           onAskAmia={(entry) => {
             if (!entry) return;
             setComparisonChatAnalysis(entry);
@@ -2055,7 +2168,7 @@ export default function Dashboard({
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h1 className="mt-1 text-[32px] leading-[1.15] font-normal tracking-[-0.02em] text-[#1C1C1C]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>
-                Analysis History &amp; Comparison
+                Analysis History
               </h1>
               <p className="mt-1 text-[13px] leading-5 text-[#555650]">
                 Review saved campaign analyses across markets, compare performance, and reopen findings.
@@ -2083,13 +2196,18 @@ export default function Dashboard({
           </div>
 
           {exportError && <p role="alert" className="mt-3 rounded-lg border border-[#E6C6C2] bg-[#FFF8F7] px-3 py-2 text-[12px] text-[#9F3933]">{exportError}</p>}
+          {!hasDuplicateSelection && overlapWarning && (
+            <p role="status" className="mt-3 rounded-lg border border-[#F0DCA8] bg-[#FFF9E8] px-3 py-2 text-[12px] text-[#8A6A1F]">
+              {overlapWarning}
+            </p>
+          )}
 
           <section className="mt-9" aria-labelledby="market-comparison-heading">
             <div className="mb-2.5">
               <h2 id="market-comparison-heading" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#252A25]">
-                Cross-market performance comparison
+                Latest analysis by market - overview only
               </h2>
-              <p className="mt-1 text-[11px] text-[#777B75]">Comparative overview across active market intelligence models</p>
+              <p className="mt-1 text-[11px] text-[#777B75]">Overview only. Use the saved analyses list below to select analyses for comparison.</p>
             </div>
 
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -2152,9 +2270,12 @@ export default function Dashboard({
 
           <section className="mt-9" aria-labelledby="saved-analysis-heading">
             <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
-              <p id="saved-analysis-heading" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#252A25]">
-                Saved analysis sessions ({analysisHistory.length})
-              </p>
+              <div>
+                <p id="saved-analysis-heading" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#252A25]">
+                  Select 2-4 saved analyses. Same-market comparisons are allowed.
+                </p>
+                <p className="mt-1 text-[11px] text-[#777B75]">{compareIds.length} of 4 selected</p>
+              </div>
               {compareIds.length > 0 && (
                 <button
                   type="button"
@@ -2165,6 +2286,7 @@ export default function Dashboard({
                 </button>
               )}
             </div>
+            {compareIds.length >= 4 && <p className="mb-2 text-[11px] text-[#8A6A3D]">Maximum 4 - to keep chart readable</p>}
 
             {analysisHistory.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#DAD7D1] bg-white px-5 py-10 text-center">
@@ -2176,6 +2298,8 @@ export default function Dashboard({
               <div className="space-y-3.5">
                 {sortedHistory.map((item) => {
                   const selectedForCompare = compareIds.includes(item.id);
+                  const isDuplicateSelection = duplicateIds.has(String(item.id));
+                  const duplicateOfName = duplicateOfById.get(String(item.id));
                   const isDeleting = Boolean(deletingAnalysisIds[String(item.id)]);
                   const market = getMarketKey(item.market || item.analysis?.market);
                   const statusCounts = getDecisionCounts(item);
@@ -2187,7 +2311,7 @@ export default function Dashboard({
                         ? 'border-l-[#C88D7E]'
                         : 'border-l-[#8A9DA8]';
                   return (
-                    <article key={item.id} className={`rounded-lg border border-l-4 bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)] ${accent} ${selectedForCompare ? 'border-[#7FA98C] ring-1 ring-[#7FA98C]/30' : 'border-[#E8E5DF]'}`}>
+                    <article key={item.id} className={`rounded-lg border border-l-4 bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)] ${accent} ${isDuplicateSelection ? 'border-[#D96C5C] ring-1 ring-[#D96C5C]/30 bg-[#FFF8F7]' : selectedForCompare ? 'border-[#7FA98C] ring-1 ring-[#7FA98C]/30' : 'border-[#E8E5DF]'}`}>
                       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                         <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 flex-nowrap items-center gap-2">
@@ -2216,8 +2340,8 @@ export default function Dashboard({
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 xl:justify-end">
-                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= 4} className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>
-                            {selectedForCompare ? 'Selected' : 'Compare'}
+                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= 4} title={!selectedForCompare && compareIds.length >= 4 ? 'Maximum 4 - to keep chart readable' : undefined} className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>
+                            {selectedForCompare ? 'Selected' : (!selectedForCompare && compareIds.length >= 4 ? 'Max 4 selected' : 'Compare')}
                           </button>
                           <button type="button" onClick={() => exportHistoryCsv([item])} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[10px] font-semibold text-[#3A3A3A] hover:bg-[#FAF9F6]">
                             <Download size={12} />
@@ -2246,22 +2370,33 @@ export default function Dashboard({
             )}
           </section>
 
-          <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#E7E4DE] bg-[#FAF9F6]/95 px-4 py-3 backdrop-blur-sm md:-mx-5 md:px-5">
+          <div className={`sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 backdrop-blur-sm md:-mx-5 md:px-5 ${hasDuplicateSelection ? 'border-[#E6C6C2] bg-[#FFF6F5]/95' : 'border-[#E7E4DE] bg-[#FAF9F6]/95'}`}>
             <button type="button" onClick={() => navigate('/recommendations')} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-[11px] font-medium text-[#3A3A3A] hover:bg-[#FAF9F6]">
               <ArrowLeft size={14} />
               Back to Strategic Recommendations
             </button>
-            <button
-              type="button"
-              disabled={compareIds.length < 2}
-              onClick={compareSelectedAnalyses}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A2F] px-4 text-[12px] font-semibold text-white shadow-sm transition-colors hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:border disabled:border-[#DAD7D1] disabled:bg-white disabled:text-[#777B75] disabled:shadow-none"
-            >
-              {compareIds.length < 2
-                ? 'Select at least 2 analyses to compare'
-                : `Compare Selected (${compareIds.length})`}
-              <ArrowRight size={14} />
-            </button>
+            <div className="flex flex-wrap items-center gap-3 justify-end">
+              {hasDuplicateSelection && (
+                <p role="alert" className="text-[12px] font-medium text-[#B0443A]">
+                  ⚠️ {compareError || 'Duplicate file detected. Same content. Remove duplicate to compare.'}
+                </p>
+              )}
+              <p className="text-[12px] font-medium text-[#555650]">{compareIds.length} of 4 selected</p>
+              <button
+                type="button"
+                disabled={compareIds.length < 2 || hasDuplicateSelection}
+                onClick={compareSelectedAnalyses}
+                title={hasDuplicateSelection ? 'Remove duplicate file to enable comparison' : undefined}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A2F] px-4 text-[12px] font-semibold text-white shadow-sm transition-colors hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:border disabled:border-[#DAD7D1] disabled:bg-white disabled:text-[#777B75] disabled:shadow-none"
+              >
+                {hasDuplicateSelection
+                  ? 'Remove duplicate to compare'
+                  : compareIds.length < 2
+                    ? 'Select at least 2 analyses to compare'
+                    : `Compare ${compareIds.length} selected analyses`}
+                <ArrowRight size={14} />
+              </button>
+            </div>
           </div>
         </div>
       )}

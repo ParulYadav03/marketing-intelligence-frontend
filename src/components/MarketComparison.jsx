@@ -279,7 +279,7 @@ export default function MarketComparison({
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-[30px] leading-tight font-normal tracking-[-0.02em] text-[#1C1C1C]" style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}>
-            Cross-Market Performance Comparison
+            {isPinnedComparison ? 'Analysis Comparison' : 'Market Comparison'}
           </h1>
           <p className="mt-1 text-[13px] leading-5 text-[#555650]">
             Compare saved campaign performance and evidence across Maison Allélique target markets.
@@ -501,11 +501,17 @@ export default function MarketComparison({
                 return <li key={`${market}-${index}`} className="text-[10px] leading-4 text-[#777B75]"><strong>{getMarketDisplayName(market, index)}:</strong> No saved analysis yet.</li>;
               }
 
+              const roiValues = comparedEntries.map((e) => e.normalized?.kpis?.roi).filter(isNumber);
+              const revenueValues = comparedEntries.map((e) => e.normalized?.kpis?.totalRevenue).filter(isNumber);
+              const roiTie = roiValues.length > 1 && roiValues.every((v) => v === roiValues[0]);
+              const revenueTie = revenueValues.length > 1 && revenueValues.every((v) => v === revenueValues[0]);
               const tags = [];
-              if (entry === highestRoiEntry) tags.push(`Highest ROI ${formatPercent(entry.normalized?.kpis?.roi)}`);
-              if (entry === highestRevenueEntry) tags.push(`Highest revenue ${formatCurrency(entry.normalized?.kpis?.totalRevenue, true)}`);
+              if (roiTie) { if (isNumber(entry.normalized?.kpis?.roi)) tags.push(`ROI Tie ${formatPercent(entry.normalized?.kpis?.roi)}`); }
+              else if (entry === highestRoiEntry) tags.push(`Highest ROI ${formatPercent(entry.normalized?.kpis?.roi)}`);
+              if (revenueTie) { if (isNumber(entry.normalized?.kpis?.totalRevenue)) tags.push(`Revenue Tie ${formatCurrency(entry.normalized?.kpis?.totalRevenue, true)}`); }
+              else if (entry === highestRevenueEntry) tags.push(`Highest revenue ${formatCurrency(entry.normalized?.kpis?.totalRevenue, true)}`);
               if (entry === mostStableEntry) tags.push('Most stable dated ROI');
-              if (entry === lowestRoiEntry) tags.push('Lowest ROI - needs calibration');
+              if (entry === lowestRoiEntry && entry !== highestRoiEntry) tags.push('Lowest ROI among selected analyses');
               const details = tags.length
                 ? tags.join(' · ')
                 : hasAtLeastTwoAnalyses
@@ -598,10 +604,15 @@ export default function MarketComparison({
                       const entry = getSelectedEntry(market, index);
                       const value = row.getter(entry);
                       const best = entry && bestEntry?.id === entry.id;
+                      const showGold = best && (row.key === 'roi' || row.key === 'totalRevenue');
+                      const showLowestSpend = best && row.key === 'totalSpend';
                       return (
-                        <td key={`${entry?.id || market}-${index}`} className={`px-2.5 py-2 ${best ? 'bg-[#FBF6E8] font-semibold text-[#735B31]' : 'text-[#343832]'}`}>
+                        <td key={`${entry?.id || market}-${index}`} className={`px-2.5 py-2 ${showGold ? 'bg-[#FBF6E8] font-semibold text-[#735B31]' : 'text-[#343832]'}`}>
                           {entry ? (
-                            row.format(value)
+                            <div className="flex flex-col gap-0.5">
+                              <span>{row.format(value)}</span>
+                              {showLowestSpend && <span className="text-[9px] font-medium text-[#6B7280]">Lowest spend</span>}
+                            </div>
                           ) : (
                             <button type="button" onClick={() => onAnalyzeMarket(market)} className="text-left text-[9px] font-medium text-[#416A54] hover:underline">
                               No Analysis Yet - Analyze
