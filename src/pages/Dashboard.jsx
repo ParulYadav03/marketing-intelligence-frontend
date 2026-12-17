@@ -30,6 +30,12 @@ import {
 } from '../utils/recommendationScope';
 import { clearApiFingerprintCache } from '../utils/apiCache';
 import {
+  compareAnalyses,
+  DUPLICATE_SELECTION_MESSAGE,
+  MAX_COMPARISON_ANALYSES,
+  MAX_SELECTION_MESSAGE,
+} from '../utils/compareAnalyses';
+import {
   analyzeFile,
   askQuestion,
   checkAiHealth,
@@ -499,6 +505,8 @@ const evidenceFieldAliases = {
   spend: ['spend', 'totalspend', 'investment', 'cost'],
   revenue: ['revenue', 'totalrevenue', 'sales'],
   roi: ['roi', 'returnoninvestment'],
+  roas: ['roas', 'returnonspend', 'returnonadspend'],
+  conversionRate: ['conversionrate', 'cvr', 'cr'],
   conversions: ['conversion', 'conversions', 'totalconversions', 'orders'],
   clicks: ['click', 'clicks', 'totalclicks'],
   impressions: ['impression', 'impressions', 'totalimpressions'],
@@ -511,6 +519,8 @@ const evidenceMetricPatterns = [
   [/\bcost\s+per\s+(?:conversion|acquisition)\b|\bcpa\b/i, 'costPerConversion'],
   [/\bcost\s+per\s+click\b|\bcpc\b/i, 'cpc'],
   [/\bclick[\s-]*through\s+rate\b|\bctr\b/i, 'ctr'],
+  [/\breturn\s+on\s+(?:ad\s+)?spend\b|\broas\b/i, 'roas'],
+  [/\bconversion\s+rate\b|\bcvr\b/i, 'conversionRate'],
   [/\breturn\s+on\s+investment\b|\broi\b/i, 'roi'],
   [/\b(?:spend|spent|spending|investment|costs?)\b/i, 'spend'],
   [/\b(?:revenue|sales|returned)\b/i, 'revenue'],
@@ -674,33 +684,63 @@ function getUngroundedNumbers(answer, evidence) {
   return mismatches;
 }
 
-async function generateComparisonSynthesis(entries) {
-  const selectedAnalyses = entries.map((entry) => {
-    const spend = entry.normalized?.kpis?.totalSpend;
-    const revenue = entry.normalized?.kpis?.totalRevenue;
-    return {
-      market: entry.market || entry.analysis?.market || 'Unknown',
-      kpis: {
-        spend: spend ?? null,
-        revenue: revenue ?? null,
-        roi: hasNumericValue(spend) && hasNumericValue(revenue)
-          ? Number(spend) === 0 ? null : ((Number(revenue) - Number(spend)) / Number(spend)) * 100
-          : null,
-        conversions: entry.normalized?.kpis?.conversions ?? null,
-        clicks: entry.normalized?.kpis?.clicks ?? null,
-        impressions: entry.normalized?.kpis?.impressions ?? null,
-      },
-    };
+async function generateComparisonSynthesis(comparisonInput, { signal } = {}) {
+  const deterministic = comparisonInput && Array.isArray(comparisonInput.entries)
+    ? comparisonInput
+    : compareAnalyses(Array.isArray(comparisonInput) ? comparisonInput : []);
+  const campaignBreakdown = deterministic.entries
+    .flatMap((entry) => [entry.bestCampaign, entry.worstCampaign])
+    .filter(Boolean)
+    .map((item) => ({
+      campaign: item.name,
+      spend: item.spend,
+      revenue: item.revenue,
+      roi: item.roi,
+    }));
+  const channelBreakdown = deterministic.entries
+    .flatMap((entry) => [entry.bestChannel, entry.worstChannel])
+    .filter(Boolean)
+    .map((item) => ({
+      channel: item.name,
+      spend: item.spend,
+      revenue: item.revenue,
+      roi: item.roi,
+    }));
+  const deltaTotals = deterministic.deltas
+    .filter((delta) => delta.deltaValue !== null)
+    .flatMap((delta) => {
+      const field = delta.metric === 'conversionRate'
+        ? 'conversionRate'
+        : delta.metric === 'cpa'
+          ? 'costPerConversion'
+          : delta.metric;
+      return [{ kpis: { [field]: delta.deltaValue } }];
+    });
+  const evidence = {
+    comparison: deterministic,
+    campaign_breakdown: campaignBreakdown,
+    channel_breakdown: channelBreakdown,
+    delta_totals: deltaTotals,
+  };
+  const selectedMarkets = new Set(deterministic.entries.map((entry) => getMarketKey(entry.market)));
+  const prompt = [
+    'You are writing a concise executive comparison insight for Maison Allélique.',
+    'Only use numbers from the PROVIDED comparison JSON. Do NOT calculate new numbers.',
+    'Do NOT mix totals with campaign/channel numbers.',
+    "If a number is not in provided JSON, say 'Not available in provided data', do NOT guess.",
+    "If winner is 'tie', say it is a tie, do NOT pick one as winner.",
+    'If winner is null, say winner cannot be determined and explain why.',
+    'Do not mention markets outside the selected analyses.',
+    'Answer these three questions in three short sections:',
+    '1. Why is the winner better? Use the calculated comparison numbers as evidence.',
+    '2. Where are we spending inefficiently? Name the worst campaign/channel and its ROI.',
+    '3. What should Maison Allélique consider doing next? Keep ultra-luxury positioning and selective distribution in mind.',
+  ].join('\n');
+  const response = await askQuestion(prompt, {
+    market: deterministic.entries.map((entry) => entry.market).join(' vs '),
+    analysis: evidence,
+    signal,
   });
-  const evidence = { selected_analyses: selectedAnalyses };
-  const selectedMarkets = new Set(selectedAnalyses.map((entry) => getMarketKey(entry.market)));
-  const response = await askQuestion(
-    'Write a concise executive synthesis comparing only the selected analyses. Use only the supplied KPI values, do not invent figures, and do not mention other markets.',
-    {
-      market: selectedAnalyses.map((entry) => entry.market).join(' vs '),
-      analysis: evidence,
-    },
-  );
   const answer = typeof response === 'string'
     ? response
     : String(response?.answer || response?.response || response?.message || '');
@@ -2163,21 +2203,6 @@ export default function Dashboard({
 
   const [compareError, setCompareError] = useState('');
 
-  const getHistoryMarketLabel = (entry) => {
-    const market = getMarketKey(entry.market || entry.analysis?.market);
-    const sameMarket = analysisHistory.filter(
-      (candidate) => getMarketKey(candidate.market || candidate.analysis?.market) === market,
-    );
-    if (sameMarket.length < 2) return market;
-    const index = sameMarket.findIndex((candidate) => String(candidate.id) === String(entry.id));
-    return `${market} (${index + 1})`;
-  };
-
-  const getDuplicateSelectionWarning = (first, second) => {
-    const fileName = first.fileName || second.fileName || 'Uploaded data';
-    return `${getHistoryMarketLabel(first)} and ${getHistoryMarketLabel(second)} are the same dataset (${fileName}). Please select a different market or file to compare.`;
-  };
-
   const toggleCompare = (id) => {
     setCompareIds((prev) => {
       const selectedId = String(id);
@@ -2185,8 +2210,8 @@ export default function Dashboard({
         setCompareError('');
         return prev.filter((value) => String(value) !== selectedId);
       }
-      if (prev.length >= 4) {
-        setCompareError('Maximum 4 saved analyses can be compared.');
+      if (prev.length >= MAX_COMPARISON_ANALYSES) {
+        setCompareError(MAX_SELECTION_MESSAGE);
         return prev;
       }
 
@@ -2196,7 +2221,7 @@ export default function Dashboard({
         .map((selected) => analysisHistory.find((entry) => String(entry.id) === String(selected)))
         .find((entry) => entry && getAnalysisDatasetFingerprint(entry) === candidateFingerprint);
       if (duplicate) {
-        setCompareError(getDuplicateSelectionWarning(duplicate, candidate));
+        setCompareError(DUPLICATE_SELECTION_MESSAGE);
         return prev;
       }
 
@@ -2251,7 +2276,7 @@ export default function Dashboard({
   const compareSelectedAnalyses = () => {
     if (compareIds.length < 2) return;
     if (hasDuplicateSelection) {
-      setCompareError('Remove duplicate to compare');
+      setCompareError(DUPLICATE_SELECTION_MESSAGE);
       return;
     }
     setCompareError('');
@@ -2436,7 +2461,7 @@ export default function Dashboard({
                         <td className="px-2 py-3">
                           <div className="flex flex-wrap gap-2">
                             <button type="button" onClick={() => handleReopenAnalysis(item)} className="rounded-lg border border-[#CFE0D6] bg-[#F3F8F5] px-2.5 py-1.5 text-xs font-semibold text-[#1E3A2F] hover:bg-[#EAF2EC]">Reopen</button>
-                            <button type="button"                             onClick={() => toggleCompare(String(item.id))} disabled={!selectedForCompare && compareIds.length >= 4} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>{selectedForCompare ? 'Selected' : 'Compare'}</button>
+                            <button type="button"                             onClick={() => toggleCompare(String(item.id))} disabled={!selectedForCompare && compareIds.length >= MAX_COMPARISON_ANALYSES} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>{selectedForCompare ? 'Selected' : 'Compare'}</button>
                             <button
                               type="button"
                               aria-label={isDeleting ? `Deleting analysis ${item.fileName || 'Uploaded data'}` : `Delete analysis ${item.fileName || 'Uploaded data'}`}
@@ -3034,9 +3059,9 @@ export default function Dashboard({
             <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
               <div>
                 <p id="saved-analysis-heading" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#252A25]">
-                  Select 2-4 saved analyses. Same-market comparisons are allowed.
+                  Select 2-3 saved analyses. Same-market comparisons are allowed.
                 </p>
-                <p className="mt-1 text-[11px] text-[#777B75]">{compareIds.length} of 4 selected</p>
+                <p className="mt-1 text-[11px] text-[#777B75]">{compareIds.length} of 3 selected</p>
               </div>
               {compareIds.length > 0 && (
                 <button
@@ -3048,7 +3073,7 @@ export default function Dashboard({
                 </button>
               )}
             </div>
-            {compareIds.length >= 4 && <p className="mb-2 text-[11px] text-[#8A6A3D]">Maximum 4 - to keep chart readable</p>}
+            {compareIds.length >= MAX_COMPARISON_ANALYSES && <p className="mb-2 text-[11px] text-[#8A6A3D]">{MAX_SELECTION_MESSAGE}</p>}
 
             {historyError && (
               <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E6C6C2] bg-[#FFF8F7] px-3 py-2.5 text-[12px] text-[#9F3933]">
@@ -3140,8 +3165,8 @@ export default function Dashboard({
                         </div>
 
                         <div className="flex min-w-0 flex-wrap gap-1.5 xl:justify-end">
-                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= 4} title={!selectedForCompare && compareIds.length >= 4 ? 'Maximum 4 - to keep chart readable' : undefined} className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>
-                            {selectedForCompare ? 'Selected' : (!selectedForCompare && compareIds.length >= 4 ? 'Max 4 selected' : 'Compare')}
+                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= MAX_COMPARISON_ANALYSES} title={!selectedForCompare && compareIds.length >= MAX_COMPARISON_ANALYSES ? 'Maximum 3 - to keep chart readable' : undefined} className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>
+                            {selectedForCompare ? 'Selected' : (!selectedForCompare && compareIds.length >= MAX_COMPARISON_ANALYSES ? 'Max 3 selected' : 'Compare')}
                           </button>
                           <button type="button" onClick={() => exportHistoryCsv([item])} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[10px] font-semibold text-[#3A3A3A] hover:bg-[#FAF9F6]">
                             <Download size={12} />
@@ -3178,7 +3203,7 @@ export default function Dashboard({
             <div className="flex flex-wrap items-center gap-3 justify-end">
               {(hasDuplicateSelection || compareError) && (
                 <p role="alert" className="text-[12px] font-medium text-[#B0443A]">
-                  ⚠️ {compareError || 'Duplicate file detected. Same content. Remove duplicate to compare.'}
+                  ⚠️ {compareError || DUPLICATE_SELECTION_MESSAGE}
                 </p>
               )}
               <p className="text-[12px] font-medium text-[#555650]">{compareIds.length} selected</p>
@@ -3186,7 +3211,7 @@ export default function Dashboard({
                 type="button"
                 disabled={compareIds.length < 2 || hasDuplicateSelection}
                 onClick={compareSelectedAnalyses}
-                title={hasDuplicateSelection ? 'Remove duplicate file to enable comparison' : undefined}
+                title={hasDuplicateSelection ? DUPLICATE_SELECTION_MESSAGE : undefined}
                 className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A2F] px-4 text-[12px] font-semibold text-white shadow-sm transition-colors hover:bg-[#294B3D] disabled:cursor-not-allowed disabled:border disabled:border-[#DAD7D1] disabled:bg-white disabled:text-[#777B75] disabled:shadow-none"
               >
                 {hasDuplicateSelection

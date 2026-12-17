@@ -90,7 +90,7 @@ function historySection() {
 }
 
 function savedCards() {
-  const section = screen.getByText(/Select 2-4 saved analyses/).closest('section');
+  const section = screen.getByText(/Select 2-3 saved analyses/).closest('section');
   return within(section).getAllByRole('article');
 }
 

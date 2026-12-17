@@ -136,7 +136,7 @@ function selectedAnalysisButton(market, fileName) {
 }
 
 function historyCard(history, fileName) {
-  const section = screen.getByText(/Select 2-4 saved analyses/).closest('section');
+  const section = screen.getByText(/Select 2-3 saved analyses/).closest('section');
   return within(section).getAllByRole('article').find((card) => card.textContent.includes(fileName));
 }
 
@@ -146,7 +146,7 @@ describe('Screen 4 - Market Comparison', () => {
     vi.clearAllMocks();
     getAnalysisHistory.mockResolvedValue({ analyses: [] });
     askQuestion.mockImplementation(async (_question, { analysis }) => ({
-      answer: analysis.selected_analyses
+      answer: analysis.comparison.entries
         .map(({ market, kpis }) => `${market}: revenue $${kpis.revenue}, ROI ${kpis.roi}%.`)
         .join(' '),
     }));
@@ -186,7 +186,7 @@ describe('Screen 4 - Market Comparison', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Select saved analysis for China (sample-data.csv)' })[1]);
 
     expect(screen.getByRole('alert').textContent).toContain(
-      'China (1) and China (2) are the same dataset (sample-data.csv)',
+      'These are the same analyses, comparison will show no difference',
     );
     expect(screen.getByText('Select at least 2 analyses to compare')).toBeTruthy();
     expect(screen.queryByTestId('comparison-chart')).toBeNull();
@@ -217,7 +217,7 @@ describe('Screen 4 - Market Comparison', () => {
       />,
     );
 
-    expect(screen.getByText('Selected analyses are identical. Select a different analysis to compare.')).toBeTruthy();
+    expect(screen.getByText('These are the same analyses, comparison will show no difference')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Market performance cards' })).toBeNull();
     expect(screen.queryByTestId('comparison-chart')).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
@@ -243,7 +243,7 @@ describe('Screen 4 - Market Comparison', () => {
     expect(screen.getByRole('table').textContent).toContain('Spend');
   });
 
-  it('shows only saved sessions, limits selection to four, and returns to the prompt below two', async () => {
+  it('shows only saved sessions, limits selection to three, and returns to the prompt below two', async () => {
     seedComparison(comparisonEntries());
     render(<App />);
 
@@ -255,11 +255,11 @@ describe('Screen 4 - Market Comparison', () => {
       selectedAnalysisButton('United States', 'us.csv'),
       selectedAnalysisButton('Japan', 'japan.csv'),
     ];
-    savedButtons.slice(0, 4).forEach((button) => fireEvent.click(button));
+    savedButtons.slice(0, 3).forEach((button) => fireEvent.click(button));
     expect(await screen.findByTestId('comparison-chart')).toBeTruthy();
-    fireEvent.click(savedButtons[4]);
-    expect(screen.getByRole('alert').textContent).toContain('Max 4 analyses can be compared');
-    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(4);
+    fireEvent.click(savedButtons[3]);
+    expect(screen.getByRole('alert').textContent).toContain('You can compare up to 3 analyses at a time');
+    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(3);
     expect(screen.queryByRole('button', { name: /Select saved analysis for Japan/ })).toBeTruthy();
 
     fireEvent.click(savedButtons[0]);
@@ -328,18 +328,29 @@ describe('Screen 4 - Market Comparison', () => {
 
     fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
     fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
-    expect((await screen.findByRole('alert')).textContent).toContain('Failed to generate synthesis');
+    expect((await screen.findByRole('alert')).textContent).toContain('AI insight could not be loaded. Please retry.');
     expect(screen.queryByText(/Japan/)).toBeNull();
+    expect(screen.getByTestId('overall-winner')).toBeTruthy();
+    expect(screen.getByRole('table')).toBeTruthy();
+    const [prompt, context] = askQuestion.mock.calls[0];
+    expect(prompt).toContain('Only use numbers from the PROVIDED comparison JSON. Do NOT calculate new numbers.');
+    expect(prompt).toContain('Do NOT mix totals with campaign/channel numbers.');
+    expect(prompt).toContain("If a number is not in provided JSON, say 'Not available in provided data', do NOT guess.");
+    expect(prompt).toContain("If winner is 'tie', say it is a tie, do NOT pick one as winner.");
+    expect(prompt).toContain('If winner is null, say winner cannot be determined and explain why.');
+    expect(context.analysis.comparison.overallWinner).toBe('china-analysis');
+    expect(context.analysis.comparison.deltas.find((delta) => delta.metric === 'roi')?.vsWinner).toBe('+100%');
+    expect(context.analysis.comparison.metricWinners).toMatchObject({ roi: 'china-analysis' });
 
     askQuestion.mockImplementationOnce(async (_question, { analysis }) => ({
-      answer: analysis.selected_analyses
+      answer: analysis.comparison.entries
         .map(({ market, kpis }) => `${market} returned $${kpis.revenue} at ${kpis.roi}% ROI.`)
         .join(' '),
     }));
-    fireEvent.click(screen.getByRole('button', { name: 'Retry Synthesis' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry AI Insight' }));
     expect(await screen.findByText(/China returned \$250 at 150% ROI/)).toBeTruthy();
     expect(screen.getByText(/Chile returned \$300 at 50% ROI/)).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: 'AMIA Executive Synthesis' })).queryByText(/United Kingdom/)).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'AI Insight' })).queryByText(/United Kingdom/)).toBeNull();
     expect(askQuestion).toHaveBeenCalledTimes(2);
   });
 
@@ -348,14 +359,14 @@ describe('Screen 4 - Market Comparison', () => {
     askQuestion
       .mockResolvedValueOnce({ answer: 'China revenue $999999; Chile revenue $300.' })
       .mockImplementationOnce(async (_question, { analysis }) => ({
-        answer: analysis.selected_analyses.map(({ market, kpis }) => `${market} revenue $${kpis.revenue}.`).join(' '),
+        answer: analysis.comparison.entries.map(({ market, kpis }) => `${market} revenue $${kpis.revenue}.`).join(' '),
       }));
     render(<App />);
 
     fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
     fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
-    expect((await screen.findByRole('alert')).textContent).toContain('Failed to generate synthesis');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry Synthesis' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('AI insight could not be loaded. Please retry.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry AI Insight' }));
     expect(await screen.findByText(/China revenue \$250/)).toBeTruthy();
     expect(screen.getByText(/Chile revenue \$300/)).toBeTruthy();
   });
@@ -369,9 +380,9 @@ describe('Screen 4 - Market Comparison', () => {
 
     fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
     fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
-    expect((await screen.findByRole('alert')).textContent).toContain('Failed to generate synthesis');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry Synthesis' }));
-    const synthesis = within(screen.getByRole('region', { name: 'AMIA Executive Synthesis' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('AI insight could not be loaded. Please retry.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry AI Insight' }));
+    const synthesis = within(screen.getByRole('region', { name: 'AI Insight' }));
     expect(await synthesis.findByText(/China: revenue \$250, ROI 150%/)).toBeTruthy();
     expect(synthesis.queryByText(/Japan/)).toBeNull();
   });
@@ -404,7 +415,10 @@ describe('Screen 4 - Market Comparison', () => {
       expect(csv).toContain('ROI,150,50');
       expect(csv).toContain('Clicks,40,20');
       expect(csv).toContain('Impressions,400,200');
-      expect(csv).toContain('Top ROI,TOP ROI,');
+      expect(csv).toContain('Delta (vs Winner)');
+      expect(csv).toContain('Overall Winner');
+      expect(csv).toContain('Winner,');
+      expect(csv).toContain('ROI,150,50,+100%,China');
     } finally {
       globalThis.Blob = originalBlob;
       if (originalCreateObjectURL === undefined) delete window.URL.createObjectURL;
@@ -412,6 +426,73 @@ describe('Screen 4 - Market Comparison', () => {
       if (originalRevokeObjectURL === undefined) delete window.URL.revokeObjectURL;
       else Object.defineProperty(window.URL, 'revokeObjectURL', { configurable: true, value: originalRevokeObjectURL });
     }
+  });
+
+  it('exports N/A for missing metrics and includes winner and delta columns', async () => {
+    const originalCreateObjectURL = window.URL.createObjectURL;
+    const originalRevokeObjectURL = window.URL.revokeObjectURL;
+    Object.defineProperty(window.URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:comparison') });
+    Object.defineProperty(window.URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const blobConstructor = vi.fn(function (parts) {
+      this.parts = parts;
+    });
+    const originalBlob = globalThis.Blob;
+    globalThis.Blob = blobConstructor;
+
+    try {
+      const entries = comparisonEntries().slice(0, 2);
+      entries[1].analysis.kpis.total_spend = undefined;
+      entries[1].analysis.kpis.total_revenue = undefined;
+      entries[1].analysis.kpis.total_clicks = undefined;
+      seedComparison(entries);
+      render(<App />);
+      fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
+      fireEvent.click(selectedAnalysisButton('Chile', 'chile.csv'));
+      await screen.findByTestId('comparison-chart');
+      fireEvent.click(screen.getByRole('button', { name: 'Export Comparison (CSV)' }));
+
+      const csv = blobConstructor.mock.instances[0].parts[0];
+      expect(csv).toContain('Metric,');
+      expect(csv).toContain('Delta (vs Winner)');
+      expect(csv).toContain('Spend,100,N/A');
+      expect(csv).toContain('Revenue,250,N/A');
+      expect(csv).toContain('ROI,150,N/A');
+      expect(csv).toContain('Overall Winner');
+      expect(csv).toContain('Winner');
+      expect(csv).not.toContain('undefined');
+    } finally {
+      globalThis.Blob = originalBlob;
+      if (originalCreateObjectURL === undefined) delete window.URL.createObjectURL;
+      else Object.defineProperty(window.URL, 'createObjectURL', { configurable: true, value: originalCreateObjectURL });
+      if (originalRevokeObjectURL === undefined) delete window.URL.revokeObjectURL;
+      else Object.defineProperty(window.URL, 'revokeObjectURL', { configurable: true, value: originalRevokeObjectURL });
+    }
+  });
+
+  it('returns the same deterministic winner from History and standalone MarketComparison', async () => {
+    const entries = comparisonEntries().slice(0, 3);
+    seedComparison(entries, '/history');
+    const { unmount } = render(<App />);
+
+    const history = screen.getByLabelText('Analysis history');
+    fireEvent.click(historyCard(history, 'china.csv').querySelector('button[aria-pressed="false"]'));
+    fireEvent.click(historyCard(history, 'uk.csv').querySelector('button[aria-pressed="false"]'));
+    fireEvent.click(screen.getByRole('button', { name: /Compare Selected \(2\)/ }));
+    expect(await screen.findByTestId('overall-winner-reason')).toHaveProperty(
+      'textContent',
+      'UK is performing best - 200% ROI vs China 150% (+50% better)',
+    );
+    unmount();
+    cleanup();
+
+    render(<MarketComparison analyses={entries} />);
+    fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
+    fireEvent.click(selectedAnalysisButton('United Kingdom (London)', 'uk.csv'));
+    expect(await screen.findByTestId('overall-winner-reason')).toHaveProperty(
+      'textContent',
+      'UK is performing best - 200% ROI vs China 150% (+50% better)',
+    );
   });
 
   it('supports the History to Comparison flow and syncs deselection back to History', async () => {
@@ -426,6 +507,9 @@ describe('Screen 4 - Market Comparison', () => {
 
     expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
     expect(await screen.findByTestId('comparison-chart')).toBeTruthy();
+    expect(screen.getByTestId('overall-winner-reason').textContent).toBe(
+      'China is performing best - 150% ROI vs Chile 50% (+100% better)',
+    );
     fireEvent.click(selectedAnalysisButton('China', 'china.csv'));
     expect(screen.getByText('Select at least 2 analyses to compare')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to Analysis History' }));

@@ -245,7 +245,7 @@ describe('consecutive new-analysis flow', () => {
     const comparisonTable = screen.getByRole('heading', { name: 'Regional Performance Matrix' }).closest('section');
     expect(within(within(comparisonTable).getByRole('row', { name: /^Revenue/ })).getByText('$200.00')).toBeTruthy();
     expect(within(within(comparisonTable).getByRole('row', { name: /^Revenue/ })).getByText('$500.00')).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'AMIA Executive Synthesis' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'AI Insight' })).toBeTruthy();
     expect(screen.getByTestId('comparison-chart')).toBeTruthy();
   });
 
@@ -291,7 +291,7 @@ describe('consecutive new-analysis flow', () => {
     expect(within(comparisonTable).getByText(/china-may\.csv/)).toBeTruthy();
   });
 
-  it('allows selecting up to four history sessions for the comparison step', async () => {
+  it('allows selecting up to three history sessions for the comparison step', async () => {
     const markets = ['China', 'United States', 'United Kingdom (London)', 'Chile', 'Brazil'];
     localStorage.setItem('analysisHistory:demo-user', JSON.stringify(markets.map((market, index) => ({
       id: `session-${index}`,
@@ -307,17 +307,18 @@ describe('consecutive new-analysis flow', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
-    for (let selection = 0; selection < 4; selection += 1) {
+    for (let selection = 0; selection < 3; selection += 1) {
       fireEvent.click(screen.getAllByRole('button', { name: 'Compare' })[0]);
     }
 
-    expect(screen.getByRole('button', { name: /Compare Selected \(4\)/ }).disabled).toBe(false);
-    expect(screen.getAllByRole('button', { name: 'Selected' })).toHaveLength(4);
-    expect(screen.getByRole('button', { name: 'Max 4 selected' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: /Compare Selected \(4\)/ }));
+    expect(screen.getByRole('button', { name: /Compare Selected \(3\)/ }).disabled).toBe(false);
+    expect(screen.getAllByRole('button', { name: 'Selected' })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: 'Max 3 selected' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: 'Max 3 selected' })[0].disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /Compare Selected \(3\)/ }));
 
     expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(4);
+    expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(3);
   });
 
 });

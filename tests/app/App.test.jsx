@@ -541,7 +541,7 @@ describe('App recommendation decision persistence', () => {
     window.history.replaceState({}, '', '/history');
 
     const firstRender = render(<App />);
-    expect(await screen.findByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Select 2-3 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
     expect(screen.getByText('2 Saved')).toBeTruthy();
     await act(async () => {
       const historyRequest = getAnalysisHistory.mock.results.slice(-1)[0]?.value;
@@ -556,7 +556,7 @@ describe('App recommendation decision persistence', () => {
     await act(async () => finishDelete({ success: true }));
 
     expect(await screen.findByText('Analysis deleted')).toBeTruthy();
-    expect(await screen.findByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Select 2-3 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
     expect(screen.getByText('1 Saved')).toBeTruthy();
     expect(screen.queryByText('first.csv')).toBeNull();
     expect(screen.getAllByText('second.csv').length).toBeGreaterThan(0);
@@ -575,7 +575,7 @@ describe('App recommendation decision persistence', () => {
     firstRender.unmount();
     render(<App />);
 
-    expect(await screen.findByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Select 2-3 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
     expect(screen.queryByText('first.csv')).toBeNull();
     expect(screen.getAllByText('second.csv').length).toBeGreaterThan(0);
   });
@@ -606,7 +606,7 @@ describe('App recommendation decision persistence', () => {
       'Delete failed, please retry',
     );
     expect(screen.getAllByText('retry.csv').length).toBeGreaterThan(0);
-    expect(screen.getByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
+    expect(screen.getByText('Select 2-3 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
   });
 
   it('removes legacy browser-only analyses without calling the backend delete endpoint', async () => {
@@ -627,7 +627,7 @@ describe('App recommendation decision persistence', () => {
     window.history.replaceState({}, '', '/history');
     render(<App />);
 
-    expect(await screen.findByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Select 2-3 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delete analysis legacy.csv' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }));
 

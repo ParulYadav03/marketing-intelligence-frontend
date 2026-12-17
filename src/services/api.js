@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const ANALYZE_REQUEST_TIMEOUT_MS = 90_000;
-const ASK_REQUEST_TIMEOUT_MS = 30_000;
+const ASK_REQUEST_TIMEOUT_MS = 90_000;
 const AI_HEALTH_TIMEOUT_MS = 5_000;
 
 const client = axios.create({
@@ -75,17 +75,30 @@ export async function analyzeData(data, { market } = {}) {
   }
 }
 
-export async function askQuestion(question, { market, analysis, history, compare_data } = {}) {
+export async function askQuestion(question, { market, analysis, history, compare_data, signal } = {}) {
   try {
     const payload = { question, market, analysis, history, compare_data };
     console.log('Ask request payload:', payload);
-    const response = await client.post('/api/ask', JSON.stringify(payload), {
+    const requestConfig = {
       headers: { 'Content-Type': 'application/json' },
       timeout: ASK_REQUEST_TIMEOUT_MS,
-    });
+    };
+    if (signal) requestConfig.signal = signal;
+    const response = await client.post('/api/ask', JSON.stringify(payload), requestConfig);
     console.log('Ask response:', response.data);
     return response.data;
   } catch (error) {
+    if (
+      error?.name === 'AbortError' ||
+      error?.name === 'CanceledError' ||
+      error?.code === 'ERR_CANCELED'
+    ) {
+      console.warn('Ask request canceled.');
+      const canceledError = new Error('Ask request canceled.');
+      canceledError.name = 'AbortError';
+      canceledError.code = 'ERR_CANCELED';
+      throw canceledError;
+    }
     console.error('Ask error:', error?.response?.data || error);
     throw new Error(getErrorMessage(error, 'AI unavailable'));
   }

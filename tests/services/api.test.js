@@ -59,7 +59,28 @@ describe('askQuestion API contract', () => {
     });
     expect(JSON.parse(requestBody)).not.toHaveProperty('context');
     expect(config.headers['Content-Type']).toBe('application/json');
-    expect(config.timeout).toBe(30000);
+    expect(config.timeout).toBe(90000);
+    expect(config).not.toHaveProperty('signal');
+  });
+
+  it('forwards a caller-supplied signal and preserves cancellation errors', async () => {
+    const controller = new AbortController();
+    const canceled = new Error('canceled');
+    canceled.name = 'CanceledError';
+    canceled.code = 'ERR_CANCELED';
+    post.mockRejectedValueOnce(canceled);
+
+    await expect(askQuestion('Compare these markets', {
+      market: 'China vs United Kingdom (London)',
+      analysis: {},
+      signal: controller.signal,
+    })).rejects.toMatchObject({
+      name: 'AbortError',
+      code: 'ERR_CANCELED',
+    });
+
+    const [, , config] = post.mock.calls[0];
+    expect(config.signal).toBe(controller.signal);
   });
 
   it('deletes a saved analysis through the backend endpoint', async () => {
