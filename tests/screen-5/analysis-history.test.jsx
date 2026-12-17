@@ -13,6 +13,11 @@ import {
   saveRecommendationStatus,
 } from '../../src/services/api';
 
+const persistenceMocks = vi.hoisted(() => ({
+  supabaseConfigured: false,
+  saveAnalysisToDb: vi.fn(),
+}));
+
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
   askQuestion: vi.fn(),
@@ -27,13 +32,15 @@ vi.mock('../../src/services/api', () => ({
 }));
 
 vi.mock('../../src/services/supabase', () => ({
-  isSupabaseConfigured: false,
+  get isSupabaseConfigured() {
+    return persistenceMocks.supabaseConfigured;
+  },
   supabase: null,
 }));
 
 vi.mock('../../src/services/supabaseDb', () => ({
   getLatestAnalysisFromDb: vi.fn(async () => null),
-  saveAnalysisToDb: vi.fn(async () => ({})),
+  saveAnalysisToDb: persistenceMocks.saveAnalysisToDb,
 }));
 
 const chinaAnalysis = {
@@ -95,6 +102,9 @@ describe('Screen 5 - Analysis History', () => {
   beforeEach(() => {
     seedHistory([historyEntry(chinaAnalysis), historyEntry(chileAnalysis)]);
     vi.clearAllMocks();
+    persistenceMocks.supabaseConfigured = false;
+    persistenceMocks.saveAnalysisToDb.mockReset();
+    persistenceMocks.saveAnalysisToDb.mockResolvedValue({ id: 'database-analysis-id' });
     getAnalysisHistory.mockResolvedValue({ analyses: [] });
     checkAiHealth.mockResolvedValue({ status: 'ok', ai_available: true });
     askQuestion.mockResolvedValue({ answer: 'The saved campaign remains on track.' });
@@ -141,13 +151,30 @@ describe('Screen 5 - Analysis History', () => {
     expect(within(history).queryByText('Comparison (A vs B)')).toBeNull();
   });
 
-  it('shows a useful empty state and Go to Step 1 action', () => {
+  it('shows a useful empty state and Go to Step 1 action', async () => {
     seedHistory([]);
     render(<App />);
 
-    expect(screen.getByText('No saved analyses yet')).toBeTruthy();
+    expect(await screen.findByText('No saved analyses yet')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Go to Step 1' }));
     expect(screen.getByRole('button', { name: 'Analyze Campaign Performance' })).toBeTruthy();
+  });
+
+  it('shows a retryable history error instead of the empty state when loading fails', async () => {
+    seedHistory([]);
+    getAnalysisHistory
+      .mockRejectedValueOnce(new Error('database unavailable'))
+      .mockResolvedValueOnce({ analyses: [] });
+    render(<App />);
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Could not load Analysis History. Please check your connection and retry.',
+    );
+    expect(screen.queryByText('No saved analyses yet')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No saved analyses yet')).toBeTruthy();
+    expect(getAnalysisHistory).toHaveBeenCalledTimes(2);
   });
 
   it('merges legacy duplicate datasets on load and keeps the latest decisions', () => {
@@ -244,7 +271,7 @@ describe('Screen 5 - Analysis History', () => {
     const saveButton = await screen.findByRole('button', { name: /Save to Analysis History/ });
     await waitFor(() => expect(saveButton.disabled).toBe(false));
     fireEvent.click(saveButton);
-    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis History' }, { timeout: 5000 })).toBeTruthy();
     const savedChina = JSON.parse(localStorage.getItem('analysisHistory:demo-user'))
       .find((entry) => entry.id === 'china-analysis');
     expect(savedChina.chatMessages).toEqual([
@@ -294,6 +321,78 @@ describe('Screen 5 - Analysis History', () => {
     fireEvent.click(within(chileCard).getByRole('button', { name: 'Delete analysis chile.csv' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByText('No saved analyses yet')).toBeTruthy();
+  });
+
+  it('keeps a persisted entry when server deletion fails', async () => {
+    seedHistory([]);
+    getAnalysisHistory.mockResolvedValueOnce({
+      analyses: [
+        {
+          id: 'database-china-id',
+          file_name: chinaAnalysis.file_name,
+          created_at: '2026-12-01T10:00:00.000Z',
+          raw_response: chinaAnalysis,
+        },
+      ],
+    });
+    deleteAnalysis.mockRejectedValueOnce(new Error('database unavailable'));
+    render(<App />);
+
+    await waitFor(() => expect(cardForFile('china.csv')).toBeTruthy());
+    const chinaCard = cardForFile('china.csv');
+    fireEvent.click(within(chinaCard).getByRole('button', { name: 'Delete analysis china.csv' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+
+    expect(deleteAnalysis).toHaveBeenCalledWith('database-china-id', 'demo-user');
+    expect((await screen.findByRole('alert')).textContent).toContain('Delete failed, please retry');
+    expect(cardForFile('china.csv')).toBeTruthy();
+    const savedEntry = JSON.parse(localStorage.getItem('analysisHistory:demo-user'))
+      .find((entry) => entry.fileName === 'china.csv');
+    expect(savedEntry.persisted).toBe(true);
+    expect(savedEntry.persistedId).toBe('database-china-id');
+  });
+
+  it('marks a history save as persisted only after the database confirms it', async () => {
+    seedHistory([], '/recommendations');
+    localStorage.setItem('selectedMarket:demo-user', 'China');
+    localStorage.setItem('lastAnalysis:demo-user', JSON.stringify(chinaAnalysis));
+    persistenceMocks.supabaseConfigured = true;
+    getRecommendations.mockResolvedValue({ recommendations: chinaAnalysis.recommendations });
+    render(<App />);
+
+    const saveButton = await screen.findByRole('button', { name: /Save to Analysis History/ });
+    await waitFor(() => expect(saveButton.disabled).toBe(false));
+    fireEvent.click(saveButton);
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
+
+    const savedEntry = JSON.parse(localStorage.getItem('analysisHistory:demo-user'))[0];
+    expect(persistenceMocks.saveAnalysisToDb).toHaveBeenCalledTimes(1);
+    expect(savedEntry.persisted).toBe(true);
+    expect(savedEntry.persistedId).toBe('database-analysis-id');
+    expect(savedEntry.saving).toBe(false);
+    expect(savedEntry.saveError).toBeNull();
+  });
+
+  it('marks a failed history save as local and exposes the save error', async () => {
+    seedHistory([], '/recommendations');
+    localStorage.setItem('selectedMarket:demo-user', 'China');
+    localStorage.setItem('lastAnalysis:demo-user', JSON.stringify(chinaAnalysis));
+    persistenceMocks.supabaseConfigured = true;
+    persistenceMocks.saveAnalysisToDb.mockRejectedValueOnce(new Error('database unavailable'));
+    getRecommendations.mockResolvedValue({ recommendations: chinaAnalysis.recommendations });
+    render(<App />);
+
+    const saveButton = await screen.findByRole('button', { name: /Save to Analysis History/ });
+    await waitFor(() => expect(saveButton.disabled).toBe(false));
+    fireEvent.click(saveButton);
+
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
+    const card = cardForFile('china.csv');
+    expect(within(card).getByRole('alert').textContent).toContain('Failed to save');
+    const savedEntry = JSON.parse(localStorage.getItem('analysisHistory:demo-user'))[0];
+    expect(savedEntry.persisted).toBe(false);
+    expect(savedEntry.saving).toBe(false);
+    expect(savedEntry.saveError).toBe('Failed to save');
   });
 
   it('updates rather than duplicates the saved history entry on repeat save', async () => {

@@ -293,7 +293,7 @@ describe('Screen 4 - Market Comparison', () => {
     const chileCard = within(cards).getByRole('button', { name: 'Open Chile analysis chile-zero.csv' });
     expect(chinaCard.textContent).toContain('150.0%');
     expect(chinaCard.textContent).toContain('TOP ROI');
-    expect(chileCard.textContent).toContain('0.0%');
+    expect(chileCard.textContent).toContain('N/A');
     expect(chileCard.textContent).not.toContain('TOP ROI');
     expect(cards.textContent).not.toMatch(/NaN|Infinity|undefined/);
   });

@@ -199,6 +199,14 @@ export function aggregateInsightsCsvRows(rows) {
       clicks: totals.clicks,
       impressions: totals.impressions,
       conversions: totals.conversions,
+      cpc:
+        totals.spend !== null && totals.clicks !== null && totals.clicks !== 0
+          ? totals.spend / totals.clicks
+          : null,
+      costPerConversion:
+        totals.spend !== null && totals.conversions !== null && totals.conversions !== 0
+          ? totals.spend / totals.conversions
+          : null,
     },
   };
 }

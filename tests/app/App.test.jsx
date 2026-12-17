@@ -603,7 +603,7 @@ describe('App recommendation decision persistence', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }));
 
     expect((await screen.findByRole('alert')).textContent).toContain(
-      'Could not delete, try again',
+      'Delete failed, please retry',
     );
     expect(screen.getAllByText('retry.csv').length).toBeGreaterThan(0);
     expect(screen.getByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();

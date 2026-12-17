@@ -1,7 +1,7 @@
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 
 function formatMoney(value) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+  if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return 'N/A';
   const num = Number(value);
   return `$${num.toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -10,13 +10,13 @@ function formatMoney(value) {
 }
 
 function formatPercentValue(value) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+  if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return 'N/A';
   const num = Number(value);
   return `${num.toFixed(2)}%`;
 }
 
 function formatCount(value) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+  if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return 'N/A';
   return Number(value).toLocaleString('en-US', { maximumFractionDigits: 0 });
 }
 

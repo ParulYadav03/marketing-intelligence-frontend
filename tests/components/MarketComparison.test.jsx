@@ -57,7 +57,7 @@ describe('MarketComparison', () => {
     const cards = await screen.findByRole('region', { name: 'Market performance cards' });
     expect(within(cards).getByRole('button', { name: 'Open China analysis china.csv' }).textContent).toContain('150.0%');
     expect(within(cards).getByRole('button', { name: 'Open China analysis china.csv' }).textContent).toContain('TOP ROI');
-    expect(within(cards).getByRole('button', { name: 'Open Chile analysis chile.csv' }).textContent).toContain('0.0%');
+    expect(within(cards).getByRole('button', { name: 'Open Chile analysis chile.csv' }).textContent).toContain('N/A');
     expect(within(cards).getByRole('button', { name: 'Open Chile analysis chile.csv' }).textContent).not.toContain('TOP ROI');
   });
 

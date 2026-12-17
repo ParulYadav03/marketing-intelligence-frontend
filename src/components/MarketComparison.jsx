@@ -48,7 +48,7 @@ function getAnalysisRoi(entry) {
   const spend = entry?.normalized?.kpis?.totalSpend;
   const revenue = entry?.normalized?.kpis?.totalRevenue;
   if (!isNumber(spend) || !isNumber(revenue)) return null;
-  if (Number(spend) === 0) return 0;
+  if (Number(spend) === 0) return null;
   return ((Number(revenue) - Number(spend)) / Number(spend)) * 100;
 }
 

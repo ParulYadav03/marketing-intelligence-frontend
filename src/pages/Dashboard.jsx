@@ -184,6 +184,8 @@ function mergeHistoryEntries(entries) {
       recommendationsSavedAt: entry.recommendationsSavedAt || previous.recommendationsSavedAt,
       chatMessages,
       persisted: Boolean(previous.persisted || entry.persisted),
+      persistedId: entry.persistedId || previous.persistedId ||
+        (entry.persisted ? entry.id : previous.persisted ? previous.id : null),
       analysis: {
         ...previous.analysis,
         ...entry.analysis,
@@ -227,6 +229,8 @@ function makeHistoryEntry(analysisResult, insights, selectedMarket) {
     contentHash,
     contentSummary,
     analysis: { ...(analysisResult || {}), contentHash },
+    persisted: false,
+    saving: false,
   };
 }
 
@@ -314,14 +318,17 @@ function normalizeInsights(payload) {
     [];
 
   const channelData = Array.isArray(channelSource)
-    ? channelSource.map((item) => ({
-        channel: item.channel ?? item.name ?? 'Unknown',
-        spend: numericOrNull(item.spend, item.total_spend),
-        revenue: numericOrNull(item.revenue, item.total_revenue),
-        conversions: numericOrNull(item.conversions, item.total_conversions),
-        roi: numericOrNull(item.roi),
-        clicks: numericOrNull(item.clicks, item.total_clicks),
-      }))
+    ? channelSource.map((item) => {
+        const spend = numericOrNull(item.spend, item.total_spend);
+        return {
+          channel: item.channel ?? item.name ?? 'Unknown',
+          spend,
+          revenue: numericOrNull(item.revenue, item.total_revenue),
+          conversions: numericOrNull(item.conversions, item.total_conversions),
+          roi: spend === 0 ? null : numericOrNull(item.roi),
+          clicks: numericOrNull(item.clicks, item.total_clicks),
+        };
+      })
     : [];
   const campaignData = Array.isArray(campaignSource)
     ? campaignSource.map((item) => {
@@ -333,11 +340,12 @@ function normalizeInsights(payload) {
           spend,
           revenue,
           conversions: numericOrNull(item.conversions, item.total_conversions),
-          roi:
-            roi ??
-            (spend !== null && revenue !== null && spend !== 0
-              ? ((revenue - spend) / spend) * 100
-              : null),
+          roi: spend === 0
+            ? null
+            : roi ??
+              (spend !== null && revenue !== null
+                ? ((revenue - spend) / spend) * 100
+                : null),
         };
       })
     : [];
@@ -369,6 +377,10 @@ function normalizeInsights(payload) {
   const impressions =
     numericOrNull(raw.total_impressions, raw.impressions) ??
     sumField(weeklyTrend, 'impressions');
+  const conversions =
+    numericOrNull(raw.total_conversions, raw.conversions) ??
+    sumField(channelData, 'conversions') ??
+    sumField(weeklyTrend, 'conversions');
   const rankedChannels = channelData
     .filter((channel) => channel.revenue !== null)
     .sort((a, b) => a.revenue - b.revenue);
@@ -383,16 +395,21 @@ function normalizeInsights(payload) {
   const kpis = {
     totalSpend,
     totalRevenue,
-    roi: numericOrNull(raw.roi) ?? derivedRoi,
+    roi: totalSpend === 0 ? null : numericOrNull(raw.roi) ?? derivedRoi,
     ctr: numericOrNull(raw.ctr, raw.avg_ctr, raw.avgCTR, raw.avgCtr) ?? derivedCtr,
-    cpc: numericOrNull(raw.cpc, raw.avg_cpc),
-    conversions:
-      numericOrNull(raw.total_conversions, raw.conversions) ??
-      sumField(channelData, 'conversions') ??
-      sumField(weeklyTrend, 'conversions'),
+    cpc:
+      numericOrNull(raw.cpc, raw.avg_cpc) ??
+      (totalSpend !== null && clicks !== null && clicks !== 0
+        ? totalSpend / clicks
+        : null),
+    conversions,
     clicks,
     impressions,
-    costPerConversion: numericOrNull(raw.cost_per_conversion, raw.costPerConversion),
+    costPerConversion:
+      numericOrNull(raw.cost_per_conversion, raw.costPerConversion) ??
+      (totalSpend !== null && conversions !== null && conversions !== 0
+        ? totalSpend / conversions
+        : null),
   };
 
   return {
@@ -667,7 +684,7 @@ async function generateComparisonSynthesis(entries) {
         spend: spend ?? null,
         revenue: revenue ?? null,
         roi: hasNumericValue(spend) && hasNumericValue(revenue)
-          ? Number(spend) === 0 ? 0 : ((Number(revenue) - Number(spend)) / Number(spend)) * 100
+          ? Number(spend) === 0 ? null : ((Number(revenue) - Number(spend)) / Number(spend)) * 100
           : null,
         conversions: entry.normalized?.kpis?.conversions ?? null,
         clicks: entry.normalized?.kpis?.clicks ?? null,
@@ -734,12 +751,12 @@ function summarizeTrend(trend, fallback = null) {
     totalSpend: spend ?? fallback?.totalSpend ?? null,
     totalRevenue: revenue ?? fallback?.totalRevenue ?? null,
     roi:
-      spend !== null && revenue !== null && spend !== 0
-        ? ((revenue - spend) / spend) * 100
+      spend !== null && revenue !== null
+        ? spend === 0 ? null : ((revenue - spend) / spend) * 100
         : fallback?.roi ?? null,
     ctr:
-      clicks !== null && impressions !== null && impressions !== 0
-        ? (clicks / impressions) * 100
+      clicks !== null && impressions !== null
+        ? impressions === 0 ? null : (clicks / impressions) * 100
         : fallback?.ctr ?? null,
     clicks: clicks ?? fallback?.clicks ?? null,
     impressions: impressions ?? fallback?.impressions ?? null,
@@ -786,13 +803,78 @@ export default function Dashboard({
       const analysis = item?.analysis || item;
       const contentHash = item?.contentHash || getAnalysisContentHash(analysis);
       const contentSummary = item?.contentSummary || getAnalysisSummary(analysis);
-      return { ...item, contentHash, contentSummary, analysis: { ...(analysis || {}), contentHash } };
+      return {
+        ...item,
+        contentHash,
+        contentSummary,
+        persisted: item?.persisted === true,
+        saving: false,
+        analysis: { ...(analysis || {}), contentHash },
+      };
     }));
   });
   const [compareIds, setCompareIds] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [historyRetryCount, setHistoryRetryCount] = useState(0);
   const [analysisToDelete, setAnalysisToDelete] = useState(null);
   const [deletingAnalysisIds, setDeletingAnalysisIds] = useState({});
   const [deleteToast, setDeleteToast] = useState(null);
+
+  const updateHistoryEntryPersistence = (target, updates) => {
+    const fingerprint = getAnalysisDatasetFingerprint(target);
+    setAnalysisHistory((previous) => {
+      const next = previous.map((entry) => {
+        const matchesId = String(entry.id) === String(target.id);
+        const matchesDataset = fingerprint &&
+          fingerprint === getAnalysisDatasetFingerprint(entry);
+        return matchesId || matchesDataset ? { ...entry, ...updates } : entry;
+      });
+      localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const persistAnalysisEntry = async (entry, payload) => {
+    if (!isSupabaseConfigured) {
+      updateHistoryEntryPersistence(entry, {
+        persisted: false,
+        persistedId: null,
+        saving: false,
+        saveError: null,
+      });
+      return null;
+    }
+
+    updateHistoryEntryPersistence(entry, {
+      persisted: false,
+      persistedId: null,
+      saving: true,
+      saveError: null,
+    });
+    try {
+      const saved = await saveAnalysisToDb(payload);
+      if (saved?.id == null) {
+        throw new Error('Analysis save did not return a database ID.');
+      }
+      updateHistoryEntryPersistence(entry, {
+        persisted: true,
+        persistedId: String(saved.id),
+        saving: false,
+        saveError: null,
+      });
+      return saved;
+    } catch (error) {
+      updateHistoryEntryPersistence(entry, {
+        persisted: false,
+        persistedId: null,
+        saving: false,
+        saveError: 'Failed to save',
+      });
+      throw error;
+    }
+  };
 
   useEffect(() => {
     onHistoryCountChange(analysisHistory.length);
@@ -804,7 +886,14 @@ export default function Dashboard({
       const analysis = item?.analysis || item;
       const contentHash = item?.contentHash || getAnalysisContentHash(analysis);
       const contentSummary = item?.contentSummary || getAnalysisSummary(analysis);
-      return { ...item, contentHash, contentSummary, analysis: { ...(analysis || {}), contentHash } };
+      return {
+        ...item,
+        contentHash,
+        contentSummary,
+        persisted: item?.persisted === true,
+        saving: false,
+        analysis: { ...(analysis || {}), contentHash },
+      };
     }));
     if (JSON.stringify(normalized) !== JSON.stringify(stored)) {
       localStorage.setItem(ANALYSIS_HISTORY_KEY, JSON.stringify(normalized));
@@ -822,13 +911,17 @@ export default function Dashboard({
     const loadHistory = async () => {
       try {
         const res = await getAnalysisHistory(USER_ID);
+        if (res?.success === false) {
+          throw new Error('Analysis history request was unsuccessful.');
+        }
         const rows = Array.isArray(res?.analyses)
           ? res.analyses
           : Array.isArray(res?.history)
             ? res.history
             : Array.isArray(res)
               ? res
-              : [];
+              : null;
+        if (!rows) throw new Error('Analysis history response was invalid.');
         if (!cancelled && rows.length > 0) {
           const mapped = rows.map((row) => {
             const analysis = row?.raw_response || row?.analysis || row;
@@ -845,6 +938,8 @@ export default function Dashboard({
               contentSummary,
               analysis: { ...(analysis || {}), contentHash },
               persisted: true,
+              persistedId: row?.id == null ? undefined : String(row.id),
+              saving: false,
             };
           });
           setAnalysisHistory((previous) => {
@@ -853,13 +948,20 @@ export default function Dashboard({
             return merged;
           });
         }
+        if (!cancelled) setHistoryLoaded(true);
       } catch (error) {
-        console.warn('Could not load analysis history:', error);
+        console.error('Could not load analysis history:', error);
+        if (!cancelled) {
+          setHistoryLoaded(false);
+          setHistoryError('Could not load Analysis History. Please check your connection and retry.');
+        }
+      } finally {
+        if (!cancelled) setHistoryLoading(false);
       }
     };
     loadHistory();
     return () => { cancelled = true; };
-  }, []);
+  }, [historyRetryCount]);
 
   // Lazy init from localStorage so refresh on /results or /recommendations doesn't flash to upload.
   const [analysisRaw, setAnalysisRaw] = useState(() => {
@@ -1447,13 +1549,16 @@ export default function Dashboard({
       setRecommendationError('');
       setMarketIcpData(null);
       storeAnalysis(analysisResult); // local cache
-      const historyEntry = makeHistoryEntry(analysisResult, normalizedInsights, selectedMarket);
+      const historyEntry = {
+        ...makeHistoryEntry(analysisResult, normalizedInsights, selectedMarket),
+        saving: Boolean(isSupabaseConfigured),
+      };
       setAnalysisHistory(saveHistoryEntry(historyEntry));
 
       // Save to Supabase (source of truth)
       if (isSupabaseConfigured) {
         try {
-          await saveAnalysisToDb({
+          await persistAnalysisEntry(historyEntry, {
             userId: USER_ID,
             fileName: selectedFile?.name || null,
             summary: analysisResult?.summary ?? null,
@@ -1463,10 +1568,10 @@ export default function Dashboard({
           });
         } catch (dbError) {
           console.error('Failed to save analysis to Supabase:', dbError);
-          // Do not block showing results; show a real error.
-          setUploadError(dbError.message || 'Could not save analysis to Supabase.');
+          setUploadError(dbError.message || 'Failed to save analysis.');
         }
       } else {
+        await persistAnalysisEntry(historyEntry, {});
         console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
       }
 
@@ -1533,12 +1638,15 @@ export default function Dashboard({
       setRecommendationError('');
       setMarketIcpData(null);
       storeAnalysis(sampleResult); // local cache
-      const historyEntry = makeHistoryEntry(sampleResult, normalizedInsights, selectedMarket);
+      const historyEntry = {
+        ...makeHistoryEntry(sampleResult, normalizedInsights, selectedMarket),
+        saving: Boolean(isSupabaseConfigured),
+      };
       setAnalysisHistory(saveHistoryEntry(historyEntry));
 
       if (isSupabaseConfigured) {
         try {
-          await saveAnalysisToDb({
+          await persistAnalysisEntry(historyEntry, {
             userId: USER_ID,
             fileName: 'sample-data.csv',
             summary: sampleResult?.summary ?? null,
@@ -1548,8 +1656,10 @@ export default function Dashboard({
           });
         } catch (dbError) {
           console.error('Failed to save sample analysis to Supabase:', dbError);
+          setUploadError(dbError.message || 'Failed to save analysis.');
         }
       } else {
+        await persistAnalysisEntry(historyEntry, {});
         console.error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in Vercel Env Vars');
       }
 
@@ -1988,7 +2098,7 @@ export default function Dashboard({
 
   const handleDeleteAnalysis = async () => {
     const entry = analysisToDelete;
-    const analysisId = String(entry?.id || '');
+    const analysisId = String(entry?.persistedId || entry?.id || '');
     if (!entry || !analysisId) return;
 
     setAnalysisToDelete(null);
@@ -2002,7 +2112,7 @@ export default function Dashboard({
         ? getAnalysisScope(entry.analysis)
         : null;
       const matchesDeletedAnalysis = (candidate) =>
-        String(candidate?.id || '') === analysisId ||
+        String(candidate?.persistedId || candidate?.id || '') === analysisId ||
         Boolean(
           deletedScope &&
           isValidAnalysis(candidate?.analysis) &&
@@ -2041,7 +2151,7 @@ export default function Dashboard({
       });
     } catch (error) {
       console.error('Could not delete saved analysis:', error);
-      setDeleteToast({ type: 'error', message: 'Could not delete, try again' });
+      setDeleteToast({ type: 'error', message: 'Delete failed, please retry' });
     } finally {
       setDeletingAnalysisIds((previous) => {
         const next = { ...previous };
@@ -2712,7 +2822,7 @@ export default function Dashboard({
               onStartOver={handleStartOver}
               error={uploadError}
               onBack={() => navigate('/results')}
-              onSaveHistory={() => {
+              onSaveHistory={async () => {
                 if (!selectedMarketAnalysis) return;
                 const statuses = recommendationStatusesByScope[analysisScope] ?? {};
                 const analysisWithDecisions = {
@@ -2730,7 +2840,37 @@ export default function Dashboard({
                   recommendationsSavedAt: new Date().toISOString(),
                   chatMessages,
                 };
-                setAnalysisHistory(saveHistoryEntry(historyEntry));
+                const fingerprint = getAnalysisDatasetFingerprint(historyEntry);
+                const existingEntry = analysisHistory.find((entry) =>
+                  String(entry.id) === String(historyEntry.id) ||
+                  getAnalysisScope(entry.analysis) === analysisScope ||
+                  Boolean(fingerprint && fingerprint === getAnalysisDatasetFingerprint(entry)),
+                );
+                const entryToSave = {
+                  ...historyEntry,
+                  persisted: existingEntry?.persisted === true,
+                  persistedId: existingEntry?.persistedId ||
+                    (existingEntry?.persisted ? existingEntry.id : null),
+                  saving: Boolean(isSupabaseConfigured && !existingEntry?.persisted),
+                  saveError: null,
+                };
+                setAnalysisHistory(saveHistoryEntry(entryToSave));
+                if (isSupabaseConfigured && !existingEntry?.persisted) {
+                  try {
+                    await persistAnalysisEntry(entryToSave, {
+                      userId: USER_ID,
+                      fileName: entryToSave.fileName || null,
+                      summary: selectedMarketAnalysis?.summary ?? null,
+                      insights: selectedMarketAnalysis?.insights ??
+                        selectedMarketAnalysis?.kpis ?? null,
+                      recommendations: displayRecommendations,
+                      rawResponse: entryToSave.analysis,
+                    });
+                  } catch (error) {
+                    navigate('/history');
+                    throw error;
+                  }
+                }
                 navigate('/history');
               }}
               chatOpen={recommendationsChatOpen}
@@ -2910,12 +3050,37 @@ export default function Dashboard({
             </div>
             {compareIds.length >= 4 && <p className="mb-2 text-[11px] text-[#8A6A3D]">Maximum 4 - to keep chart readable</p>}
 
+            {historyError && (
+              <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E6C6C2] bg-[#FFF8F7] px-3 py-2.5 text-[12px] text-[#9F3933]">
+                <span>{historyError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryError('');
+                    setHistoryLoaded(false);
+                    setHistoryLoading(true);
+                    setHistoryRetryCount((count) => count + 1);
+                  }}
+                  disabled={historyLoading}
+                  className="rounded-md border border-[#D9A7A2] bg-white px-2.5 py-1 font-semibold disabled:opacity-60"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
             {analysisHistory.length === 0 ? (
+              historyError ? null : historyLoading || !historyLoaded ? (
+                <p role="status" className="rounded-xl border border-dashed border-[#DAD7D1] bg-white px-5 py-10 text-center text-[12px] text-[#777B75]">
+                  Loading Analysis History...
+                </p>
+              ) : (
               <div className="rounded-xl border border-dashed border-[#DAD7D1] bg-white px-5 py-10 text-center">
                 <p className="text-[14px] font-medium text-[#343832]">No saved analyses yet</p>
                 <p className="mt-1 text-[12px] text-[#7B7F86]">Complete an analysis to see its campaign results and decisions here.</p>
                   <button type="button" onClick={handleStartOver} className="mt-4 rounded-lg bg-[#1E3A2F] px-3 py-2 text-[11px] font-medium text-white">Go to Step 1</button>
               </div>
+              )
             ) : (
               <div className="space-y-3.5">
                 {sortedHistory.map((item) => {
@@ -2946,6 +3111,8 @@ export default function Dashboard({
                             <span className="shrink-0 text-[#C7C4BD]">|</span>
                             <span title={item.fileName || 'Uploaded data'} className={item.fileName ? 'min-w-0 max-w-[140px] truncate' : 'shrink-0 whitespace-nowrap'}>{item.fileName || 'Uploaded data'}</span>
                           </p>
+                          {item.saving && <p role="status" className="mt-1 text-[10px] text-[#7B7F86]">Saving...</p>}
+                          {item.saveError && <p role="alert" className="mt-1 text-[10px] font-medium text-[#A34A43]">{item.saveError}</p>}
                         </div>
 
                         {(() => {

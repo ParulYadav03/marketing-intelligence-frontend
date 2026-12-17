@@ -73,6 +73,28 @@ describe('Insights CSV data', () => {
     expect(data.kpis.totalRevenue).toBe(375);
   });
 
+  it('keeps undefined ratio metrics unavailable while preserving valid zero revenue', () => {
+    const parsed = parseInsightsCsv(
+      'date,campaign,channel,spend,revenue,clicks,conversions,impressions\n' +
+        '2026-04-01,Zero Spend,Search,0,500,0,0,0\n' +
+        '2026-04-02,Zero Revenue,Email,100,0,10,5,100',
+    );
+    const zeroSpend = aggregateInsightsCsvRows([parsed.rows[0]]).kpis;
+    const zeroRevenue = aggregateInsightsCsvRows([parsed.rows[1]]).kpis;
+
+    expect(zeroSpend).toMatchObject({
+      roi: null,
+      ctr: null,
+      cpc: null,
+      costPerConversion: null,
+    });
+    expect(zeroRevenue).toMatchObject({
+      roi: -100,
+      cpc: 10,
+      costPerConversion: 20,
+    });
+  });
+
   it('reports CSV rows whose dates cannot be filtered', () => {
     const parsed = parseInsightsCsv(
       'date,campaign,channel,spend,revenue,clicks,conversions,impressions\n' +

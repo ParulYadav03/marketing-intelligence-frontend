@@ -128,8 +128,8 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
   });
 
   it.each([
-    ['zero spend with revenue', '2026-04-01,Zero Spend,Search,0,100,10,2,100', '—'],
-    ['zero spend and zero revenue', '2026-04-01,Empty,Search,0,0,0,0,0', '—'],
+    ['zero spend with revenue', '2026-04-01,Zero Spend,Search,0,100,10,2,100', 'N/A'],
+    ['zero spend and zero revenue', '2026-04-01,Empty,Search,0,0,0,0,0', 'N/A'],
     ['zero conversions', '2026-04-01,No Conversions,Search,100,200,10,0,100', '0'],
   ])('does not render NaN or Infinity for %s', async (_case, row, expectedConversions) => {
     seedScreen2({ csv: `${CSV_HEADER}\n${row}` });
@@ -138,8 +138,8 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
     await screen.findByText('AI connected');
     expect(renderedText()).not.toMatch(/NaN|Infinity/i);
     expect(within(metricRegion()).getByText(expectedConversions)).toBeTruthy();
-    if (row.includes(',0,100,')) {
-      expect(within(metricRegion()).getByText('—')).toBeTruthy();
+    if (row.includes('Zero Spend') || row.includes('Empty')) {
+      expect(within(metricRegion()).getByText('N/A')).toBeTruthy();
     }
   });
 
@@ -157,6 +157,7 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
     await screen.findByText('AI connected');
     expect(renderedText()).not.toMatch(/NaN|Infinity/i);
     expect(within(metricRegion()).getAllByText('$0.00')).toHaveLength(2);
+    expect(within(metricRegion()).getByText('N/A')).toBeTruthy();
     expect(within(metricRegion()).getByText('0')).toBeTruthy();
     expect(screen.getByText('No channel revenue data is available for this analysis.')).toBeTruthy();
     expect(screen.getByText('No campaign ROI data is available for this analysis.')).toBeTruthy();

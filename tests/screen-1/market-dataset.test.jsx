@@ -4,6 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
 import { analyzeFile, getSampleInsights } from '../../src/services/api';
 
+const persistenceMocks = vi.hoisted(() => ({
+  supabaseConfigured: false,
+  saveAnalysisToDb: vi.fn(),
+}));
+
 vi.mock('../../src/services/api', () => ({
   analyzeFile: vi.fn(),
   askQuestion: vi.fn(),
@@ -18,13 +23,15 @@ vi.mock('../../src/services/api', () => ({
 }));
 
 vi.mock('../../src/services/supabase', () => ({
-  isSupabaseConfigured: false,
+  get isSupabaseConfigured() {
+    return persistenceMocks.supabaseConfigured;
+  },
   supabase: null,
 }));
 
 vi.mock('../../src/services/supabaseDb', () => ({
   getLatestAnalysisFromDb: vi.fn(async () => null),
-  saveAnalysisToDb: vi.fn(async () => ({})),
+  saveAnalysisToDb: persistenceMocks.saveAnalysisToDb,
 }));
 
 const REQUIRED_COLUMNS = [
@@ -79,6 +86,9 @@ describe('Screen 1 - Market & Dataset Setup', () => {
     window.history.replaceState({}, '', '/upload');
     analyzeFile.mockImplementation(async () => makeAnalysis());
     getSampleInsights.mockImplementation(async () => makeAnalysis());
+    persistenceMocks.supabaseConfigured = false;
+    persistenceMocks.saveAnalysisToDb.mockReset();
+    persistenceMocks.saveAnalysisToDb.mockResolvedValue({ id: 'database-analysis-id' });
   });
 
   afterEach(() => {
@@ -245,4 +255,38 @@ describe('Screen 1 - Market & Dataset Setup', () => {
     expect(await screen.findByRole('heading', { name: /Performance Insights — China/ })).toBeTruthy();
     expect(window.location.pathname).toBe('/results');
   }, 20000);
+
+  it('marks a newly analyzed history entry persisted after the database confirms it', async () => {
+    persistenceMocks.supabaseConfigured = true;
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select China market' }));
+    await uploadFile(container, makeCsvFile());
+    await screen.findByText('Validated & Ready to Analyze');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze Campaign Performance' }));
+    expect(await screen.findByRole('heading', { name: /Performance Insights — China/ })).toBeTruthy();
+
+    const savedEntry = JSON.parse(localStorage.getItem('analysisHistory:demo-user'))[0];
+    expect(persistenceMocks.saveAnalysisToDb).toHaveBeenCalledTimes(1);
+    expect(savedEntry.persisted).toBe(true);
+    expect(savedEntry.persistedId).toBe('database-analysis-id');
+    expect(savedEntry.saving).toBe(false);
+  });
+
+  it('keeps a failed database save local and records the save error', async () => {
+    persistenceMocks.supabaseConfigured = true;
+    persistenceMocks.saveAnalysisToDb.mockRejectedValueOnce(new Error('database unavailable'));
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select China market' }));
+    await uploadFile(container, makeCsvFile());
+    await screen.findByText('Validated & Ready to Analyze');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze Campaign Performance' }));
+    expect(await screen.findByRole('heading', { name: /Performance Insights — China/ })).toBeTruthy();
+
+    const savedEntry = JSON.parse(localStorage.getItem('analysisHistory:demo-user'))[0];
+    expect(savedEntry.persisted).toBe(false);
+    expect(savedEntry.saving).toBe(false);
+    expect(savedEntry.saveError).toBe('Failed to save');
+  });
 });
