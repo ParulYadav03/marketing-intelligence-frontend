@@ -2757,18 +2757,18 @@ export default function Dashboard({
                         ? 'border-l-[#C88D7E]'
                         : 'border-l-[#8A9DA8]';
                   return (
-                    <article key={item.id} className={`rounded-lg border border-l-4 bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)] ${accent} ${isDuplicateSelection ? 'border-[#D96C5C] ring-1 ring-[#D96C5C]/30 bg-[#FFF8F7]' : selectedForCompare ? 'border-[#7FA98C] ring-1 ring-[#7FA98C]/30' : 'border-[#E8E5DF]'}`}>
-                      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                        <div className="min-w-0 flex-1">
+                    <article key={item.id} className={`w-full min-w-0 overflow-hidden rounded-lg border border-l-4 bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(28,36,32,0.03)] ${accent} ${isDuplicateSelection ? 'border-[#D96C5C] ring-1 ring-[#D96C5C]/30 bg-[#FFF8F7]' : selectedForCompare ? 'border-[#7FA98C] ring-1 ring-[#7FA98C]/30' : 'border-[#E8E5DF]'}`}>
+                      <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
+                        <div className="min-w-0 flex-1 xl:min-w-[220px]">
                           <div className="flex min-w-0 flex-nowrap items-center gap-2">
                             <MarketFlag market={market} />
-                            <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[#252A25]">{market} · {getCampaignLabel(item)}</h3>
+                            <h3 title={`${market} · ${getCampaignLabel(item)}`} className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[#252A25]">{market} · {getCampaignLabel(item)}</h3>
                           </div>
-                          <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[10px] text-[#8A8F86]">
+                          <p className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] text-[#8A8F86]">
                             <CalendarDays size={12} />
                             <span className="shrink-0">Saved {formatHistoryDateCompact(item.createdAt)}</span>
                             <span className="shrink-0 text-[#C7C4BD]">|</span>
-                            <span className="truncate">{item.fileName || 'Uploaded data'}</span>
+                            <span title={item.fileName || 'Uploaded data'} className={item.fileName ? 'min-w-0 max-w-[140px] truncate' : 'shrink-0 whitespace-nowrap'}>{item.fileName || 'Uploaded data'}</span>
                           </p>
                         </div>
 
@@ -2796,15 +2796,15 @@ export default function Dashboard({
                           )}
                         </div>
 
-                        <div className="flex flex-wrap gap-1.5 xl:justify-end">
-                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= 4} title={!selectedForCompare && compareIds.length >= 4 ? 'Maximum 4 - to keep chart readable' : undefined} className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>
+                        <div className="flex min-w-0 flex-wrap gap-1.5 xl:justify-end">
+                          <button type="button" aria-pressed={selectedForCompare} onClick={() => toggleCompare(item.id)} disabled={!selectedForCompare && compareIds.length >= 4} title={!selectedForCompare && compareIds.length >= 4 ? 'Maximum 4 - to keep chart readable' : undefined} className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 text-[10px] font-semibold ${selectedForCompare ? 'border-[#1E3A2F] bg-[#1E3A2F] text-white' : 'border-[#DAD7D1] bg-white text-[#3A3A3A] hover:bg-[#FAF9F6]'} disabled:cursor-not-allowed disabled:opacity-50`}>
                             {selectedForCompare ? 'Selected' : (!selectedForCompare && compareIds.length >= 4 ? 'Max 4 selected' : 'Compare')}
                           </button>
-                          <button type="button" onClick={() => exportHistoryCsv([item])} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[10px] font-semibold text-[#3A3A3A] hover:bg-[#FAF9F6]">
+                          <button type="button" onClick={() => exportHistoryCsv([item])} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DAD7D1] bg-white px-2.5 text-[10px] font-semibold text-[#3A3A3A] hover:bg-[#FAF9F6]">
                             <Download size={12} />
                             Export CSV
                           </button>
-                          <button type="button" onClick={() => handleReopenAnalysis(item)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1E3A2F] bg-[#1E3A2F] px-2.5 text-[10px] font-semibold text-white hover:bg-[#294B3D]">
+                          <button type="button" onClick={() => handleReopenAnalysis(item)} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#1E3A2F] bg-[#1E3A2F] px-2.5 text-[10px] font-semibold text-white hover:bg-[#294B3D]">
                             Reopen Analysis
                             <ArrowRight size={12} />
                           </button>
@@ -2814,7 +2814,7 @@ export default function Dashboard({
                             title={isDeleting ? 'Deleting...' : 'Delete analysis'}
                             disabled={isDeleting}
                             onClick={() => setAnalysisToDelete(item)}
-                            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[#E8C9C5] bg-[#FFF2F1] px-2.5 text-[10px] font-semibold text-[#A34A43] hover:bg-[#F9E6E3] disabled:cursor-not-allowed disabled:opacity-70"
+                            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E8C9C5] bg-[#FFF2F1] px-2.5 text-[10px] font-semibold text-[#A34A43] hover:bg-[#F9E6E3] disabled:cursor-not-allowed disabled:opacity-70"
                           >
                             {isDeleting ? 'Deleting...' : <Trash2 size={13} />}
                           </button>
