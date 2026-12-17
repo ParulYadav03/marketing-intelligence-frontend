@@ -445,6 +445,7 @@ export default function Dashboard({
   const historyRef = useRef(null);
   const askAiRef = useRef(null);
   const activeDatasetRequestIdRef = useRef(0);
+  const analysisRequestInFlightRef = useRef(false);
   const [analysisHistory, setAnalysisHistory] = useState(() => {
     const items = getStoredHistory();
     return items.map((item) => {
@@ -564,6 +565,7 @@ export default function Dashboard({
 
   const [uploadError, setUploadError] = useState('');
   const [fileInvalid, setFileInvalid] = useState(false);
+  const [fileParsing, setFileParsing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [loadingMarketIcp, setLoadingMarketIcp] = useState(false);
@@ -803,10 +805,12 @@ export default function Dashboard({
   }, [activeStep, analysisRaw, location.state, recommendationsMarket]);
 
   const handleFileSelect = async (file) => {
-    const requestId = ++activeDatasetRequestIdRef.current;
+    clearCurrentDataset();
+    const requestId = activeDatasetRequestIdRef.current;
     setLoading(false);
     setUploadError('');
     setFileInvalid(false);
+    setFileParsing(true);
     setSelectedFile(file);
     setRecommendations([]);
     setMarketIcpData(null);
@@ -815,11 +819,15 @@ export default function Dashboard({
       const content = await file.text();
       if (requestId !== activeDatasetRequestIdRef.current) return;
       const validation = parseInsightsCsv(content);
-      setFileContent(content);
       if (validation.error) {
+        clearCurrentDataset();
+        setSelectedFile(file);
         setFileInvalid(true);
         setUploadError(validation.error);
+        return;
       }
+
+      setFileContent(content);
       // Save uploaded file in browser-local storage only (not Supabase/global state).
       localStorage.setItem(
         UPLOAD_STORAGE_KEY,
@@ -835,18 +843,22 @@ export default function Dashboard({
       onDatasetAvailabilityChange(true);
     } catch {
       if (requestId !== activeDatasetRequestIdRef.current) return;
-      setFileContent('');
+      clearCurrentDataset();
       setUploadError('Could not read the selected file. Please try again.');
+    } finally {
+      if (requestId === activeDatasetRequestIdRef.current) setFileParsing(false);
     }
   };
 
-  const clearCurrentDataset = (notice = '') => {
+  function clearCurrentDataset(notice = '') {
     activeDatasetRequestIdRef.current += 1;
+    analysisRequestInFlightRef.current = false;
     onClearRecommendationStatuses();
     setAnalysisRaw(null);
     setInsights(null);
     setSelectedFile(null);
     setFileContent('');
+    setFileParsing(false);
     setSelectedDateRange(null);
     setDraftDateRange({ start: '', end: '' });
     setDatePickerOpen(false);
@@ -869,7 +881,7 @@ export default function Dashboard({
     localStorage.setItem(ACTIVE_DATASET_REMOVED_KEY, '1');
     clearApiFingerprintCache();
     onDatasetAvailabilityChange(false, notice);
-  };
+  }
 
   const handleClearFile = () => {
     const shouldRedirect = activeStep === 2 || activeStep === 3;
@@ -878,7 +890,7 @@ export default function Dashboard({
   };
 
   const handleAnalyze = async () => {
-    if (loading) return;
+    if (loading || fileParsing || analysisRequestInFlightRef.current) return;
 
     if (!selectedMarket) {
       setUploadError('Please select a target market before analyzing.');
@@ -899,6 +911,7 @@ export default function Dashboard({
 
     setUploadError('');
     setFileInvalid(false);
+    analysisRequestInFlightRef.current = true;
     setLoading(true);
     const requestId = activeDatasetRequestIdRef.current;
     try {
@@ -968,12 +981,15 @@ export default function Dashboard({
         setUploadError(raw || 'Something went wrong while analyzing your data. Please try again.');
       }
     } finally {
-      if (requestId === activeDatasetRequestIdRef.current) setLoading(false);
+      if (requestId === activeDatasetRequestIdRef.current) {
+        analysisRequestInFlightRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
   const handleUseSampleData = async () => {
-    if (loading) return;
+    if (loading || analysisRequestInFlightRef.current) return;
 
     if (!selectedMarket) {
       setUploadError('Please select a target market before loading sample data.');
@@ -981,6 +997,7 @@ export default function Dashboard({
     }
 
     setUploadError('');
+    analysisRequestInFlightRef.current = true;
     setLoading(true);
     const requestId = activeDatasetRequestIdRef.current;
     try {
@@ -1031,7 +1048,10 @@ export default function Dashboard({
       console.error('Sample data error:', error);
       setUploadError(error.message || 'Failed to load sample insights.');
     } finally {
-      if (requestId === activeDatasetRequestIdRef.current) setLoading(false);
+      if (requestId === activeDatasetRequestIdRef.current) {
+        analysisRequestInFlightRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
@@ -1875,10 +1895,17 @@ export default function Dashboard({
             onClear={handleClearFile}
             onAnalyze={handleAnalyze}
             onError={(msg) => {
-              setUploadError(msg);
-              setFileInvalid(false);
+              if (msg) {
+                clearCurrentDataset();
+                setFileInvalid(true);
+                setUploadError(msg);
+              } else {
+                setUploadError('');
+                setFileInvalid(false);
+              }
             }}
             loading={loading}
+            fileParsing={fileParsing}
             marketSelected={Boolean(selectedMarket)}
             onUseSampleData={handleUseSampleData}
           />
@@ -1887,6 +1914,8 @@ export default function Dashboard({
             <p className="text-sm text-muted">
               {loading
                 ? 'Analyzing your data. This may take a moment...'
+                : fileParsing
+                  ? 'Validating your uploaded CSV...'
                 : selectedFile
                   ? 'File is ready. You can continue to insights.'
                   : 'No file selected. Upload a CSV to continue.'}

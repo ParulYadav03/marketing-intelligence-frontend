@@ -58,4 +58,29 @@ describe('Global Shell - Market persistence', () => {
     fireEvent.click(screen.getByRole('button', { name: '3. Strategic Recommendations' }));
     expect((await screen.findByLabelText('Target Market')).value).toBe(market);
   });
+
+  it('restores the selected market after refresh when the uploaded file persists', () => {
+    const csvContent = [
+      'date,campaign,channel,spend,revenue,clicks,conversions,impressions',
+      '2026-04-01,Campaign,Search,100,200,20,4,1000',
+    ].join('\n');
+    localStorage.setItem('marketing_upload', JSON.stringify({
+      name: 'saved.csv',
+      size: csvContent.length,
+      type: 'text/csv',
+      lastModified: 1,
+      content: csvContent,
+    }));
+
+    const { unmount } = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select China market' }));
+    expect(localStorage.getItem('selectedMarket:demo-user')).toBe('China');
+    unmount();
+
+    render(<App />);
+
+    expect(screen.getByRole('button', { name: 'Select China market' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('saved.csv')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Analyze Campaign Performance' }).disabled).toBe(false);
+  });
 });

@@ -6,12 +6,23 @@ import TopBar from './components/TopBar';
 
 const SIDEBAR_KEY = 'amia_sidebar_collapsed';
 const ACTIVE_DATASET_REMOVED_KEY = 'activeDatasetRemoved:demo-user';
+const SELECTED_MARKET_KEY = 'selectedMarket:demo-user';
+const SUPPORTED_MARKETS = ['China', 'United Kingdom (London)', 'Chile', 'United States'];
 const TOP_BAR_LOCK_KEYS = {
   2: 'insights',
   3: 'recommendations',
   4: 'market-comparison',
   5: 'history',
 };
+
+function getStoredSelectedMarket() {
+  try {
+    const market = localStorage.getItem(SELECTED_MARKET_KEY);
+    return SUPPORTED_MARKETS.includes(market) ? market : null;
+  } catch {
+    return null;
+  }
+}
 
 function getInitialCollapsed() {
   if (window.innerWidth < 768) return true;
@@ -55,7 +66,15 @@ function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(getInitialCollapsed);
-  const [selectedMarket, setSelectedMarket] = useState(null);
+  const [selectedMarket, setSelectedMarketState] = useState(getStoredSelectedMarket);
+  const setSelectedMarket = useCallback((market) => {
+    const nextMarket = SUPPORTED_MARKETS.includes(market) ? market : null;
+    setSelectedMarketState(nextMarket);
+    try {
+      if (nextMarket) localStorage.setItem(SELECTED_MARKET_KEY, nextMarket);
+      else localStorage.removeItem(SELECTED_MARKET_KEY);
+    } catch {}
+  }, []);
   const [recommendationStatusesByScope, setRecommendationStatusesByScope] = useState({});
   const [recommendationsChatOpen, setRecommendationsChatOpen] = useState(false);
   const [sidebarAction, setSidebarAction] = useState(null);

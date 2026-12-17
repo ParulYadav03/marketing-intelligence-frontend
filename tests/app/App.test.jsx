@@ -161,6 +161,7 @@ describe('App recommendation decision persistence', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Start New Analysis' }));
     expect(await screen.findByText('Configure Market & Campaign Dataset')).toBeTruthy();
     expect(localStorage.getItem('lastAnalysis:demo-user')).toBeNull();
+    expect(localStorage.getItem('selectedMarket:demo-user')).toBeNull();
   });
 
   it('restores a saved recommendation decision after the app reloads', async () => {

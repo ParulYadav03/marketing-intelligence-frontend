@@ -1,4 +1,4 @@
-﻿import { AlertCircle, ArrowRight, CheckCircle2, FileText, Upload } from 'lucide-react';
+﻿import { AlertCircle, ArrowRight, CheckCircle2, FileText, LoaderCircle, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import ErrorBanner from './ErrorBanner';
 
@@ -20,6 +20,7 @@ export default function UploadSection({
   onAnalyze,
   onError,
   loading = false,
+  fileParsing = false,
   marketSelected = false,
   onUseSampleData,
 }) {
@@ -57,7 +58,7 @@ export default function UploadSection({
             <button
               type="button"
               onClick={onUseSampleData}
-              disabled={loading || !marketSelected}
+              disabled={loading || fileParsing || !marketSelected}
               title={!marketSelected ? 'Select a target market first' : undefined}
               className="inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border border-[#DAD7D1] bg-white px-3 text-xs font-medium text-[#3A3A3A] hover:bg-[#FAF9F6] disabled:opacity-60"
             >
@@ -115,7 +116,12 @@ export default function UploadSection({
                   <p className="truncate text-[12px] font-medium text-[#2B2B2B]">
                     {selectedFile.name} <span className="text-[11px] text-[#8A8F96] font-normal">({formatFileSize(selectedFile.size)})</span>
                   </p>
-                  {fileInvalid ? (
+                  {fileParsing ? (
+                    <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#777B75]">
+                      <LoaderCircle size={15} className="animate-spin" />
+                      Validating CSV...
+                    </p>
+                  ) : fileInvalid ? (
                     <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#C2413A]">
                       <AlertCircle size={15} />
                       Invalid file, missing required marketing columns
@@ -148,12 +154,24 @@ export default function UploadSection({
         )}
         <button
           type="button"
-          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#1E3A2F] px-3 text-[11.5px] font-semibold text-white shadow-[0_2px_8px_rgba(30,58,47,0.18)] hover:bg-[#25483A] disabled:opacity-60 disabled:cursor-not-allowed"
+          className="ml-auto inline-flex h-9 items-center gap-2 rounded-lg bg-[#1E3A2F] px-3 text-[11.5px] font-semibold text-white shadow-[0_2px_8px_rgba(30,58,47,0.18)] hover:bg-[#25483A] disabled:opacity-60 disabled:cursor-not-allowed"
           onClick={onAnalyze}
-          disabled={loading || !marketSelected || !selectedFile || fileInvalid}
+          disabled={loading || fileParsing || !marketSelected || !selectedFile || fileInvalid}
         >
-          {loading ? 'Analyzing...' : 'Analyze Campaign Performance'}
-          {!loading && <ArrowRight size={18} />}
+          {loading ? (
+            <>
+              <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+              Analyzing...
+            </>
+          ) : fileParsing ? (
+            <>
+              <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+              Validating CSV...
+            </>
+          ) : (
+            'Analyze Campaign Performance'
+          )}
+          {!loading && !fileParsing && <ArrowRight size={18} />}
         </button>
       </div>
     </div>
