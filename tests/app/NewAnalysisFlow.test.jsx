@@ -179,7 +179,7 @@ describe('consecutive new-analysis flow', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: '5. Analysis History' }));
-    expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '5. Analysis History' }).getAttribute('aria-current')).toBe('page');
     const topNavigation = screen.getByRole('navigation', { name: 'Current and next steps' });
     expect(within(topNavigation).getByRole('button', { name: 'Step 5 - Analysis History' }).getAttribute('aria-current')).toBe('step');
@@ -217,8 +217,8 @@ describe('consecutive new-analysis flow', () => {
     window.history.replaceState({}, '', '/history');
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
-    expect(screen.getByText('Cross-market performance comparison')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
+    expect(screen.getByText('Latest analysis by market - overview only')).toBeTruthy();
     expect(screen.getAllByText('No saved analysis for this market.')).toHaveLength(2);
     expect(screen.getAllByRole('img', { name: 'Chile flag' }).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: '5. Analysis History' }).getAttribute('aria-current')).toBe('page');
@@ -234,12 +234,12 @@ describe('consecutive new-analysis flow', () => {
     expect(disabledCompareAction.disabled).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
-    const compareAction = screen.getByRole('button', { name: 'Compare Selected (2)' });
+    const compareAction = screen.getByRole('button', { name: 'Compare 2 selected analyses' });
     expect(compareAction.disabled).toBe(false);
     expect(screen.queryByRole('region', { name: 'Analysis comparison' })).toBeNull();
     fireEvent.click(compareAction);
 
-    expect(await screen.findByRole('heading', { name: 'Cross-Market Performance Comparison' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis Comparison' })).toBeTruthy();
     expect(window.location.pathname).toBe('/market-comparison');
     expect(screen.getByText('Comparing selected sessions (2):')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(2);
@@ -276,10 +276,10 @@ describe('consecutive new-analysis flow', () => {
     window.history.replaceState({}, '', '/history');
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: 'Compare' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Compare Selected (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare 2 selected analyses' }));
 
     expect(await screen.findByText('Comparing selected sessions (2):')).toBeTruthy();
     const comparisonTable = screen.getByRole('heading', { name: 'Regional Performance Matrix' }).closest('section');
@@ -307,15 +307,15 @@ describe('consecutive new-analysis flow', () => {
     window.history.replaceState({}, '', '/history');
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
     for (let selection = 0; selection < 4; selection += 1) {
       fireEvent.click(screen.getAllByRole('button', { name: 'Compare' })[0]);
     }
 
-    expect(screen.getByRole('button', { name: 'Compare Selected (4)' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Compare 4 selected analyses' }).disabled).toBe(false);
     expect(screen.getAllByRole('button', { name: 'Selected' })).toHaveLength(4);
-    expect(screen.getByRole('button', { name: 'Compare' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Compare Selected (4)' }));
+    expect(screen.getByRole('button', { name: 'Max 4 selected' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Compare 4 selected analyses' }));
 
     expect(await screen.findByText('Comparing selected sessions (4):')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Market performance cards' }).querySelectorAll('button')).toHaveLength(4);

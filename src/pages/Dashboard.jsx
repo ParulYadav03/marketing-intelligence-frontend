@@ -26,6 +26,7 @@ import {
   createAnalysisScopeId,
   getAnalysisScope,
 } from '../utils/recommendationScope';
+import { clearApiFingerprintCache } from '../utils/apiCache';
 import {
   analyzeFile,
   askQuestion,
@@ -46,6 +47,7 @@ import { isSupabaseConfigured } from '../services/supabase';
 const USER_ID = 'demo-user';
 const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
 const ANALYSIS_HISTORY_KEY = `analysisHistory:${USER_ID}`;
+const ACTIVE_DATASET_REMOVED_KEY = `activeDatasetRemoved:${USER_ID}`;
 const NOOP = () => {};
 
 const MARKETS = [
@@ -112,6 +114,7 @@ function storeAnalysis(analysis) {
   localStorage.setItem(LAST_ANALYSIS_KEY, value);
   localStorage.setItem('lastAnalysis', value);
   localStorage.setItem('lastInsights', value);
+  localStorage.removeItem(ACTIVE_DATASET_REMOVED_KEY);
 }
 
 function getStoredUpload() {
@@ -120,6 +123,12 @@ function getStoredUpload() {
 
 function clearStoredUpload() {
   localStorage.removeItem(UPLOAD_STORAGE_KEY);
+}
+
+function clearStoredAnalysis() {
+  localStorage.removeItem(LAST_ANALYSIS_KEY);
+  localStorage.removeItem('lastAnalysis');
+  localStorage.removeItem('lastInsights');
 }
 
 function getStoredHistory() {
@@ -410,6 +419,8 @@ export default function Dashboard({
   selectedMarket: propSelectedMarket,
   onMarketChange,
   onHistoryCountChange = NOOP,
+  onDatasetAvailabilityChange = NOOP,
+  datasetNotice = '',
   sidebarAction = null,
   onSidebarActionHandled = () => {},
   recommendationStatusesByScope = {},
@@ -433,6 +444,7 @@ export default function Dashboard({
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyRef = useRef(null);
   const askAiRef = useRef(null);
+  const activeDatasetRequestIdRef = useRef(0);
   const [analysisHistory, setAnalysisHistory] = useState(() => {
     const items = getStoredHistory();
     return items.map((item) => {
@@ -646,6 +658,7 @@ export default function Dashboard({
   const isRecommendationsStep = activeStep === 3;
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
   const recommendationsMarket = selectedMarket || analysisRaw?.market;
+  const uploadNotice = selectedFile ? '' : datasetNotice || location.state?.notice || '';
 
   const completedSteps = useMemo(() => {
     const done = [];
@@ -667,6 +680,7 @@ export default function Dashboard({
         if (!cancelled) {
           setAnalysisRaw(local);
           setInsights(normalizeInsights(local));
+          onDatasetAvailabilityChange(true);
           setRestoring(false);
         }
         return;
@@ -693,6 +707,7 @@ export default function Dashboard({
                 setAnalysisRaw(payload);
                 setInsights(normalizeInsights(payload));
                 storeAnalysis(payload);
+                onDatasetAvailabilityChange(true);
               }
               return;
             }
@@ -709,6 +724,7 @@ export default function Dashboard({
           if (!cancelled) {
             setAnalysisRaw(cached);
             setInsights(normalizeInsights(cached));
+            onDatasetAvailabilityChange(true);
           }
           return;
         }
@@ -727,7 +743,7 @@ export default function Dashboard({
     return () => {
       cancelled = true;
     };
-  }, [activeStep, analysisRaw, insights, navigate]);
+  }, [activeStep, analysisRaw, insights, navigate, onDatasetAvailabilityChange]);
 
   // Load recommendations and ICP from their existing backend endpoints.
   useEffect(() => {
@@ -787,6 +803,8 @@ export default function Dashboard({
   }, [activeStep, analysisRaw, location.state, recommendationsMarket]);
 
   const handleFileSelect = async (file) => {
+    const requestId = ++activeDatasetRequestIdRef.current;
+    setLoading(false);
     setUploadError('');
     setFileInvalid(false);
     setSelectedFile(file);
@@ -795,6 +813,7 @@ export default function Dashboard({
 
     try {
       const content = await file.text();
+      if (requestId !== activeDatasetRequestIdRef.current) return;
       const validation = parseInsightsCsv(content);
       setFileContent(content);
       if (validation.error) {
@@ -812,18 +831,50 @@ export default function Dashboard({
           content,
         }),
       );
+      localStorage.removeItem(ACTIVE_DATASET_REMOVED_KEY);
+      onDatasetAvailabilityChange(true);
     } catch {
+      if (requestId !== activeDatasetRequestIdRef.current) return;
       setFileContent('');
       setUploadError('Could not read the selected file. Please try again.');
     }
   };
 
-  const handleClearFile = () => {
+  const clearCurrentDataset = (notice = '') => {
+    activeDatasetRequestIdRef.current += 1;
+    onClearRecommendationStatuses();
+    setAnalysisRaw(null);
+    setInsights(null);
     setSelectedFile(null);
     setFileContent('');
+    setSelectedDateRange(null);
+    setDraftDateRange({ start: '', end: '' });
+    setDatePickerOpen(false);
+    setDateRangeError('');
+    setExportError('');
     setUploadError('');
     setFileInvalid(false);
+    setLoading(false);
+    setLoadingRecommendations(false);
+    setRecommendations([]);
+    setMarketIcpData(null);
+    setMarketIcpError('');
+    setLoadedRecommendationScopes({});
+    setRecommendationStatusErrors({});
+    setChatMessages([]);
+    setChatInput('');
+    setChatError('');
     clearStoredUpload();
+    clearStoredAnalysis();
+    localStorage.setItem(ACTIVE_DATASET_REMOVED_KEY, '1');
+    clearApiFingerprintCache();
+    onDatasetAvailabilityChange(false, notice);
+  };
+
+  const handleClearFile = () => {
+    const shouldRedirect = activeStep === 2 || activeStep === 3;
+    clearCurrentDataset(shouldRedirect ? 'Dataset removed. Upload again to continue.' : '');
+    if (shouldRedirect) navigate('/upload');
   };
 
   const handleAnalyze = async () => {
@@ -849,9 +900,12 @@ export default function Dashboard({
     setUploadError('');
     setFileInvalid(false);
     setLoading(true);
+    const requestId = activeDatasetRequestIdRef.current;
     try {
+      const result = await analyzeFile(selectedFile, { market: selectedMarket });
+      if (requestId !== activeDatasetRequestIdRef.current) return;
       const analysisResult = {
-        ...(await analyzeFile(selectedFile, { market: selectedMarket })),
+        ...result,
         client_analysis_id: createAnalysisScopeId(),
         market: selectedMarket,
       };
@@ -861,6 +915,7 @@ export default function Dashboard({
       const normalizedInsights = normalizeInsights(analysisResult);
       setAnalysisRaw(analysisResult);
       setInsights(normalizedInsights);
+      onDatasetAvailabilityChange(true);
       setSelectedDateRange(null);
       setDatePickerOpen(false);
       setDateRangeError('');
@@ -894,6 +949,7 @@ export default function Dashboard({
       // URL-based navigation (not state-only)
       navigate('/results');
     } catch (error) {
+      if (requestId !== activeDatasetRequestIdRef.current) return;
       console.error('Analyze flow error:', error);
       const raw = String(error?.message || '');
       const lower = raw.toLowerCase();
@@ -912,7 +968,7 @@ export default function Dashboard({
         setUploadError(raw || 'Something went wrong while analyzing your data. Please try again.');
       }
     } finally {
-      setLoading(false);
+      if (requestId === activeDatasetRequestIdRef.current) setLoading(false);
     }
   };
 
@@ -926,9 +982,12 @@ export default function Dashboard({
 
     setUploadError('');
     setLoading(true);
+    const requestId = activeDatasetRequestIdRef.current;
     try {
+      const result = await getSampleInsights({ market: selectedMarket });
+      if (requestId !== activeDatasetRequestIdRef.current) return;
       const sampleResult = {
-        ...(await getSampleInsights({ market: selectedMarket })),
+        ...result,
         client_analysis_id: createAnalysisScopeId(),
         market: selectedMarket,
       };
@@ -938,6 +997,7 @@ export default function Dashboard({
 
       setAnalysisRaw(sampleResult);
       setInsights(normalizedInsights);
+      onDatasetAvailabilityChange(true);
       setSelectedDateRange(null);
       setDatePickerOpen(false);
       setDateRangeError('');
@@ -967,10 +1027,11 @@ export default function Dashboard({
 
       navigate('/results');
     } catch (error) {
+      if (requestId !== activeDatasetRequestIdRef.current) return;
       console.error('Sample data error:', error);
       setUploadError(error.message || 'Failed to load sample insights.');
     } finally {
-      setLoading(false);
+      if (requestId === activeDatasetRequestIdRef.current) setLoading(false);
     }
   };
 
@@ -985,25 +1046,11 @@ export default function Dashboard({
   };
 
   const handleStartOver = () => {
-    onClearRecommendationStatuses();
+    const notice = activeStep === 2 || activeStep === 3
+      ? 'Dataset removed. Upload again to continue.'
+      : '';
+    clearCurrentDataset(notice);
     setSelectedMarket(null);
-    setSelectedFile(null);
-    setFileContent('');
-    setUploadError('');
-    setAnalysisRaw(null);
-    setInsights(null);
-    setSelectedDateRange(null);
-    setDatePickerOpen(false);
-    setDateRangeError('');
-    setExportError('');
-    setRecommendations([]);
-    setMarketIcpData(null);
-    setLoading(false);
-    setLoadingRecommendations(false);
-    clearStoredUpload();
-    localStorage.removeItem(LAST_ANALYSIS_KEY);
-    localStorage.removeItem('lastAnalysis');
-    localStorage.removeItem('lastInsights');
     Object.keys(localStorage)
       .filter(
         (key) =>
@@ -1393,6 +1440,7 @@ export default function Dashboard({
     setChatMessages([]);
     setChatError('');
     storeAnalysis(analysis);
+    onDatasetAvailabilityChange(true);
     setHistoryOpen(false);
     navigate(destination);
   };
@@ -1445,24 +1493,10 @@ export default function Dashboard({
         Boolean(deletedScope && activeScope === deletedScope);
 
       if (deletingActiveAnalysis) {
-        setAnalysisRaw(null);
-        setInsights(null);
-        setRecommendations([]);
-        setMarketIcpData(null);
-        setSelectedFile(null);
-        setFileContent('');
-        setSelectedDateRange(null);
-        setDraftDateRange({ start: '', end: '' });
-        setDatePickerOpen(false);
-        setChatMessages([]);
-        setChatInput('');
-        setChatError('');
-        clearStoredUpload();
-        localStorage.removeItem(LAST_ANALYSIS_KEY);
-        localStorage.removeItem('lastAnalysis');
-        localStorage.removeItem('lastInsights');
-        onClearRecommendationStatuses();
-        if (location.pathname !== '/history') navigate('/history');
+        const shouldRedirect = activeStep === 2 || activeStep === 3;
+        clearCurrentDataset(shouldRedirect ? 'Dataset removed. Upload again to continue.' : '');
+        if (shouldRedirect) navigate('/upload');
+        else if (location.pathname !== '/history') navigate('/history');
       }
 
       setDeleteToast({
@@ -1683,6 +1717,11 @@ export default function Dashboard({
             <p className="mt-1 max-w-3xl text-[13px] leading-6 text-[#555650]">
               Select a Maison Allélique target market and upload or choose a synthetic dataset to begin intelligence analysis.
             </p>
+            {uploadNotice && (
+              <p role="status" className="mt-2 text-[12px] font-medium text-[#8A5A24]">
+                {uploadNotice}
+              </p>
+            )}
           </div>
 
           <section className="fade-in mt-3.5 rounded-xl border border-[#E8E5DF] bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">

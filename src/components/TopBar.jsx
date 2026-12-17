@@ -8,9 +8,10 @@ const STEPS = [
   { id: 5, label: 'Analysis History', compactLabel: 'History' },
 ];
 
-export default function TopBar({ activeStep = 1, onStepClick, onReopenPrevious }) {
+export default function TopBar({ activeStep = 1, onStepClick, onReopenPrevious, stepLocks = {} }) {
   const currentStep = STEPS.find((step) => step.id === activeStep) || STEPS[0];
   const nextStep = STEPS.find((step) => step.id > currentStep.id);
+  const nextStepLockMessage = nextStep ? stepLocks[nextStep.id] : '';
 
   const renderStepLabel = (step) => (
     <>
@@ -41,8 +42,11 @@ export default function TopBar({ activeStep = 1, onStepClick, onReopenPrevious }
               <button
                 type="button"
                 aria-label={`Step ${nextStep.id} - ${nextStep.label}`}
+                aria-disabled={nextStepLockMessage ? true : undefined}
+                disabled={Boolean(nextStepLockMessage)}
+                title={nextStepLockMessage || undefined}
                 onClick={() => onStepClick?.(nextStep.id)}
-                className="min-w-0 truncate rounded-lg px-1.5 py-1.5 text-[10px] font-medium text-[#777B75] transition-colors hover:bg-white hover:text-[#30342F] sm:px-2 sm:text-[12px]"
+                className="min-w-0 truncate rounded-lg px-1.5 py-1.5 text-[10px] font-medium text-[#777B75] transition-colors hover:bg-white hover:text-[#30342F] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-[#777B75] sm:px-2 sm:text-[12px]"
               >
                 {renderStepLabel(nextStep)}
               </button>

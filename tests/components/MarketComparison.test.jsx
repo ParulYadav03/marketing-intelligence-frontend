@@ -42,7 +42,7 @@ describe('MarketComparison', () => {
   it('shows four empty market states without substituting zeroes when no analyses are saved', () => {
     render(<MarketComparison />);
 
-    expect(screen.getByRole('heading', { name: 'Cross-Market Performance Comparison' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Market Comparison' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Ask AMIA (Chat Closed)' }).disabled).toBe(true);
     expect(within(screen.getByRole('region', { name: 'Market performance cards' })).getAllByRole('button')).toHaveLength(4);
     expect(screen.getByRole('status').textContent).toContain(
@@ -198,7 +198,7 @@ describe('MarketComparison', () => {
     expect(screen.getByText(/Highest ROI 105\.0%/)).toBeTruthy();
     expect(screen.getByText(/Highest revenue \$410/)).toBeTruthy();
     expect(screen.getByText(/Most stable dated ROI/)).toBeTruthy();
-    expect(screen.getByText(/Lowest ROI - needs calibration/)).toBeTruthy();
+    expect(screen.getByText(/Lowest ROI among selected analyses/)).toBeTruthy();
   });
 
   it('exports selected comparisons as CSV from saved analysis values', () => {

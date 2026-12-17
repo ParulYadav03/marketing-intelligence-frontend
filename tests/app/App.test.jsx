@@ -112,6 +112,14 @@ describe('App recommendation decision persistence', () => {
         channel_breakdown: [{ channel: 'Google', spend: 100, revenue: 200 }],
       }),
     );
+    localStorage.setItem('analysisHistory:demo-user', JSON.stringify([{
+      id: 'analysis-session',
+      market: 'China',
+      fileName: 'seed.csv',
+      createdAt: '2026-01-01',
+      roi: 2,
+      analysis: { client_analysis_id: 'analysis-session', market: 'China', kpis: { total_spend: 100, total_revenue: 200 }, channel_breakdown: [{ channel: 'Google', spend: 100, revenue: 200 }] },
+    }]));
     window.history.replaceState({}, '', '/recommendations');
     getAnalysisHistory.mockReset();
     getAnalysisHistory.mockResolvedValue({ analyses: [] });
@@ -307,7 +315,7 @@ describe('App recommendation decision persistence', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Reopen Previous Analysis' }));
 
-    expect(await screen.findByRole('heading', { name: 'Analysis History & Comparison' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Analysis History' })).toBeTruthy();
     expect(window.location.pathname).toBe('/history');
   });
 
@@ -315,7 +323,7 @@ describe('App recommendation decision persistence', () => {
     window.history.replaceState({}, '', '/market-comparison');
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: 'Cross-Market Performance Comparison' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Market Comparison' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '4. Market Comparison' }).getAttribute('aria-current')).toBe('page');
     expect(screen.getByRole('button', { name: '5. Analysis History' })).toBeTruthy();
     const topNavigation = screen.getByRole('navigation', { name: 'Current and next steps' });
@@ -346,7 +354,7 @@ describe('App recommendation decision persistence', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Ask AMIA (Chat Closed)' }));
 
-    expect(await screen.findByRole('heading', { name: 'Cross-Market Performance Comparison' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Market Comparison' })).toBeTruthy();
     expect(await screen.findByPlaceholderText(/Ask AMIA about these recommendations/)).toBeTruthy();
     expect(window.location.pathname).toBe('/market-comparison');
   });
@@ -485,7 +493,7 @@ describe('App recommendation decision persistence', () => {
     window.history.replaceState({}, '', '/history');
 
     const firstRender = render(<App />);
-    expect(await screen.findByText('Saved analysis sessions (2)', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
     expect(screen.getByText('2 Saved')).toBeTruthy();
     await act(async () => {
       const historyRequest = getAnalysisHistory.mock.results.slice(-1)[0]?.value;
@@ -504,7 +512,7 @@ describe('App recommendation decision persistence', () => {
     await act(async () => finishDelete({ success: true }));
 
     expect(await screen.findByText('Analysis deleted')).toBeTruthy();
-    expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
     expect(screen.getByText('1 Saved')).toBeTruthy();
     expect(screen.queryByText('first.csv')).toBeNull();
     expect(screen.getAllByText('second.csv').length).toBeGreaterThan(0);
@@ -523,7 +531,7 @@ describe('App recommendation decision persistence', () => {
     firstRender.unmount();
     render(<App />);
 
-    expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
     expect(screen.queryByText('first.csv')).toBeNull();
     expect(screen.getAllByText('second.csv').length).toBeGreaterThan(0);
   });
@@ -546,7 +554,7 @@ describe('App recommendation decision persistence', () => {
     window.history.replaceState({}, '', '/history');
     render(<App />);
 
-    expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Delete analysis retry.csv' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delete analysis retry.csv' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }));
 
@@ -554,7 +562,7 @@ describe('App recommendation decision persistence', () => {
       'Could not delete, try again',
     );
     expect(screen.getAllByText('retry.csv').length).toBeGreaterThan(0);
-    expect(screen.getByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    expect(screen.getByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
   });
 
   it('removes legacy browser-only analyses without calling the backend delete endpoint', async () => {
@@ -575,7 +583,7 @@ describe('App recommendation decision persistence', () => {
     window.history.replaceState({}, '', '/history');
     render(<App />);
 
-    expect(await screen.findByText('Saved analysis sessions (1)', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Select 2-4 saved analyses. Same-market comparisons are allowed.', { exact: true })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delete analysis legacy.csv' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }));
 

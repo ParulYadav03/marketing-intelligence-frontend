@@ -68,6 +68,7 @@ export default function Sidebar({
   selectedMarket,
   onMarketChange,
   historyCount = 0,
+  locks = {},
 }) {
   const market = selectedMarket ? MARKET_INFO[selectedMarket] : null;
 
@@ -117,16 +118,20 @@ export default function Sidebar({
           {MENU.map((item) => {
             const Icon = item.icon;
             const active = activeId === item.id;
+            const lockMessage = locks[item.id];
+            const locked = Boolean(lockMessage);
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => handleItemClick(item.id)}
+                onClick={() => { if (locked) return; handleItemClick(item.id); }}
                 aria-label={item.step}
                 aria-current={active ? 'page' : undefined}
-                title={collapsed ? item.step : undefined}
+                aria-disabled={locked || undefined}
+                disabled={locked}
+                title={lockMessage || (collapsed ? item.step : undefined)}
                 className={`group relative flex w-full items-center rounded-xl px-3 py-3 text-left transition-colors duration-200 ${
-                  active ? 'bg-[#1E3A2F] text-white' : 'text-[#6B7280] hover:bg-[#F6F5F1] hover:text-[#1C1C1C]'
+                  active ? 'bg-[#1E3A2F] text-white' : locked ? 'cursor-not-allowed text-[#A3A8AE] opacity-60' : 'text-[#6B7280] hover:bg-[#F6F5F1] hover:text-[#1C1C1C]'
                 } ${collapsed ? 'justify-center px-0' : 'gap-3'}`}
               >
                 <Icon size={18} className={active ? 'text-white' : 'text-[#7B7F86] group-hover:text-[#1E3A2F]'} />
@@ -143,7 +148,7 @@ export default function Sidebar({
                 {/* Tooltip when collapsed */}
                 {collapsed && (
                   <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 hidden -translate-y-1/2 whitespace-nowrap rounded-md bg-[#1C1C1C] px-2.5 py-1.5 text-xs text-white shadow-lg group-hover:block">
-                    {item.step}
+                    {lockMessage || item.step}
                   </span>
                 )}
               </button>

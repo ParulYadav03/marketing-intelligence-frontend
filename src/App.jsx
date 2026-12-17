@@ -5,6 +5,13 @@ import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 
 const SIDEBAR_KEY = 'amia_sidebar_collapsed';
+const ACTIVE_DATASET_REMOVED_KEY = 'activeDatasetRemoved:demo-user';
+const TOP_BAR_LOCK_KEYS = {
+  2: 'insights',
+  3: 'recommendations',
+  4: 'market-comparison',
+  5: 'history',
+};
 
 function getInitialCollapsed() {
   if (window.innerWidth < 768) return true;
@@ -21,6 +28,29 @@ function getStoredHistoryCount() {
   }
 }
 
+function wasActiveDatasetRemoved() {
+  try {
+    return localStorage.getItem(ACTIVE_DATASET_REMOVED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function getStoredDatasetAvailability() {
+  try {
+    if (wasActiveDatasetRemoved()) return false;
+    if (localStorage.getItem('marketing_upload')) return true;
+    const storedAnalysis =
+      localStorage.getItem('lastAnalysis:demo-user') ||
+      localStorage.getItem('lastAnalysis') ||
+      localStorage.getItem('lastInsights');
+    const parsed = storedAnalysis ? JSON.parse(storedAnalysis) : null;
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
+
 function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -30,6 +60,8 @@ function AppLayout() {
   const [recommendationsChatOpen, setRecommendationsChatOpen] = useState(false);
   const [sidebarAction, setSidebarAction] = useState(null);
   const [historyCount, setHistoryCount] = useState(getStoredHistoryCount);
+  const [hasDataset, setHasDataset] = useState(getStoredDatasetAvailability);
+  const [datasetNotice, setDatasetNotice] = useState('');
 
   useEffect(() => {
     try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch {}
@@ -77,11 +109,30 @@ function AppLayout() {
   };
 
   const handleStepClick = (step) => {
+    if (locks[TOP_BAR_LOCK_KEYS[step]]) return;
     if (step === 1) navigate('/upload');
     if (step === 2) navigate('/results');
     if (step === 3) navigate('/recommendations');
     if (step === 4) navigate('/market-comparison');
     if (step === 5) navigate('/history');
+  };
+
+  const handleDatasetAvailabilityChange = useCallback((available, notice = '') => {
+    setHasDataset(available);
+    setDatasetNotice(notice);
+  }, []);
+
+  const locks = {
+    insights: hasDataset ? '' : 'Upload dataset first',
+    recommendations: hasDataset ? '' : 'Upload dataset first',
+    'market-comparison': (historyCount > 0 || hasDataset) ? '' : 'Save an analysis first',
+    history: (historyCount > 0 || hasDataset) ? '' : 'Save an analysis first',
+  };
+  const topBarStepLocks = {
+    2: locks.insights,
+    3: locks.recommendations,
+    4: locks['market-comparison'],
+    5: locks.history,
   };
 
   const dashboardForStep = (routeStep) => (
@@ -90,6 +141,8 @@ function AppLayout() {
       selectedMarket={selectedMarket}
       onMarketChange={setSelectedMarket}
       onHistoryCountChange={setHistoryCount}
+      onDatasetAvailabilityChange={handleDatasetAvailabilityChange}
+      datasetNotice={datasetNotice}
       sidebarAction={sidebarAction}
       onSidebarActionHandled={() => setSidebarAction(null)}
       recommendationStatusesByScope={recommendationStatusesByScope}
@@ -99,6 +152,11 @@ function AppLayout() {
       recommendationsChatOpen={recommendationsChatOpen}
       onRecommendationsChatOpenChange={setRecommendationsChatOpen}
     />
+  );
+  const protectedDatasetRoute = (routeStep) => (
+    !hasDataset && wasActiveDatasetRemoved()
+      ? <Navigate to="/upload" replace state={{ notice: datasetNotice || 'Dataset removed. Upload again to continue.' }} />
+      : dashboardForStep(routeStep)
   );
 
   return (
@@ -111,6 +169,7 @@ function AppLayout() {
         selectedMarket={selectedMarket}
         onMarketChange={setSelectedMarket}
         historyCount={historyCount}
+        locks={locks}
       />
 
       <div className={`min-w-0 transition-all duration-300 ease-in-out ${collapsed ? 'ml-[72px]' : 'ml-[268px]'}`}>
@@ -118,6 +177,7 @@ function AppLayout() {
           activeStep={activeStep}
           onStepClick={handleStepClick}
           onReopenPrevious={() => navigate('/history')}
+          stepLocks={topBarStepLocks}
         />
 
         <main className="min-w-0">
@@ -125,9 +185,9 @@ function AppLayout() {
             <Route path="/" element={dashboardForStep(1)} />
             <Route path="/upload" element={dashboardForStep(1)} />
             <Route path="/dashboard" element={dashboardForStep(1)} />
-            <Route path="/insights" element={dashboardForStep(2)} />
-            <Route path="/results" element={dashboardForStep(2)} />
-            <Route path="/recommendations" element={dashboardForStep(3)} />
+            <Route path="/insights" element={protectedDatasetRoute(2)} />
+            <Route path="/results" element={protectedDatasetRoute(2)} />
+            <Route path="/recommendations" element={protectedDatasetRoute(3)} />
             <Route path="/market-comparison" element={dashboardForStep(4)} />
             <Route path="/history" element={dashboardForStep(5)} />
             <Route path="*" element={<Navigate to="/" replace />} />
