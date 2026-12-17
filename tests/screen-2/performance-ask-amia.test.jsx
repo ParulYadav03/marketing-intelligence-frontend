@@ -248,6 +248,26 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
     ).toHaveLength(2);
   });
 
+  it('renders Ask AMIA markdown and removes source citations without changing currency', async () => {
+    askQuestion.mockResolvedValue({
+      answer: '### Summary\n\n**Revenue:** ¥5,329.12 (source: campaign_breakdown[13].revenue)\nMore details\n\n- First point\n- Second point\n\n1. Numbered point\n2. Next point\n\n<img src=x onerror=alert(1)>',
+    });
+    render(<App />);
+    await screen.findByText('AI connected');
+    fireEvent.click(screen.getByRole('button', { name: /Which campaign needs attention/ }));
+
+    expect(await screen.findByRole('heading', { name: 'Summary', level: 3 })).toBeTruthy();
+    expect(await screen.findByText('Revenue:', { selector: 'strong' })).toBeTruthy();
+    expect(screen.getByText(/¥5,329\.12/)).toBeTruthy();
+    expect(document.querySelector('ul')).toBeTruthy();
+    expect(document.querySelector('ol')).toBeTruthy();
+    expect(document.querySelector('br')).toBeTruthy();
+    expect(document.querySelector('img')).toBeNull();
+    expect(document.body.textContent).not.toContain('**');
+    expect(document.body.textContent).not.toContain('source:');
+    expect(document.body.textContent).not.toContain('campaign_breakdown');
+  });
+
   it('shows a clean retry message after API failure and retries the same question', async () => {
     askQuestion
       .mockRejectedValueOnce(new Error('backend unavailable'))

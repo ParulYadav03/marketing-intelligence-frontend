@@ -1,4 +1,6 @@
 import { ArrowLeft, ArrowRight, CalendarDays, Download, Plus, Send, Sparkles, Trash2, X } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ChartsSection from '../components/ChartsSection';
@@ -58,7 +60,26 @@ const LAST_ANALYSIS_KEY = `lastAnalysis:${USER_ID}`;
 const ANALYSIS_HISTORY_KEY = `analysisHistory:${USER_ID}`;
 const ACTIVE_DATASET_REMOVED_KEY = `activeDatasetRemoved:${USER_ID}`;
 const NOOP = () => {};
-
+const ASK_MARKDOWN_COMPONENTS = {
+  h1: ({ children }) => <h1 className="mb-2 text-sm font-bold leading-snug">{children}</h1>,
+  h2: ({ children }) => <h2 className="mb-1.5 text-xs font-bold leading-snug">{children}</h2>,
+  h3: ({ children }) => <h3 className="mb-1 text-[11px] font-bold leading-snug">{children}</h3>,
+  p: ({ children }) => <p className="mb-1.5 last:mb-0 whitespace-pre-wrap">{children}</p>,
+  ul: ({ children }) => <ul className="my-1.5 list-disc space-y-0.5 pl-4">{children}</ul>,
+  ol: ({ children }) => <ol className="my-1.5 list-decimal space-y-0.5 pl-4">{children}</ol>,
+  li: ({ children }) => <li className="pl-0.5">{children}</li>,
+  strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+  blockquote: ({ children }) => (
+    <blockquote className="my-2 border-l-2 border-[#D8D4CB] pl-2 text-[#555A54]">
+      {children}
+    </blockquote>
+  ),
+  code: ({ children }) => (
+    <code className="rounded bg-[#F3F1EC] px-1 py-0.5 font-mono text-[0.95em]">
+      {children}
+    </code>
+  ),
+};
 const MARKETS = [
   { value: 'China', label: 'China', info: 'Luxury gifting, Xiaohongshu' },
   { value: 'United Kingdom (London)', label: 'United Kingdom (London)', info: 'Harrods, heritage' },
@@ -73,6 +94,10 @@ function safeParse(json) {
   } catch {
     return null;
   }
+}
+
+function cleanAskAnswer(answer) {
+  return String(answer ?? '').replace(/\s*\(source:[^)]+\)/gi, '');
 }
 
 function downloadSampleCsv() {
@@ -1159,6 +1184,7 @@ export default function Dashboard({
         answer = JSON.stringify(response, null, 2);
       }
 
+      answer = cleanAskAnswer(answer);
       if (!String(answer || '').trim()) {
         throw new Error('AI returned an empty answer.');
       }
@@ -2686,7 +2712,12 @@ export default function Dashboard({
                             </p>
                           )}
                           {msg.role === 'assistant' && !msg.isError ? (
-                            <div className="whitespace-pre-wrap">{String(msg.content)}</div>
+                            <ReactMarkdown
+                              remarkPlugins={[remarkBreaks]}
+                              components={ASK_MARKDOWN_COMPONENTS}
+                            >
+                              {cleanAskAnswer(msg.content)}
+                            </ReactMarkdown>
                           ) : (
                             <div className="whitespace-pre-wrap">{msg.content}</div>
                           )}
