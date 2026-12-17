@@ -119,9 +119,11 @@ export default function MarketComparison({
   chatInput = '',
   chatLoading = false,
   chatError = '',
+  chatAskError = null,
   onChatOpenChange = () => {},
   onChatInputChange = () => {},
   onAskAi = () => {},
+  onRetryAsk = () => {},
 }) {
   const [selectedAnalysisIds, setSelectedAnalysisIds] = useState(
     () => Array.isArray(initialAnalyses)
@@ -790,8 +792,10 @@ export default function MarketComparison({
           chatInput={chatInput}
           chatLoading={chatLoading}
           chatError={chatError}
+          chatAskError={chatAskError}
           onChatInputChange={onChatInputChange}
           onAskAi={onAskAi}
+          onRetryAsk={onRetryAsk}
           onClose={() => onChatOpenChange(false)}
         />
       )}

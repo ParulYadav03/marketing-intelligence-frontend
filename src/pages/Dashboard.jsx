@@ -842,7 +842,8 @@ export default function Dashboard({
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
-  const [chatError, setChatError] = useState('');
+  const [chatAskError, setChatAskError] = useState(null);
+  const chatError = chatAskError?.error || '';
   const [chatOpen, setChatOpen] = useState(true);
   const [aiHealthStatus, setAiHealthStatus] = useState('checking');
   const [comparisonChatAnalysis, setComparisonChatAnalysis] = useState(null);
@@ -1086,10 +1087,13 @@ export default function Dashboard({
     ) return;
 
     if (!isRetry) {
-      setChatMessages((previous) => [...previous, { role: 'user', content: question }]);
+      setChatMessages((previous) => [
+        ...previous.filter((message) => !message.isError),
+        { role: 'user', content: question },
+      ]);
     }
     setChatInput('');
-    setChatError('');
+    setChatAskError(null);
     setChatLoading(true);
     chatRequestInFlightRef.current = true;
     let retryAnalysis = analysisOverride;
@@ -1184,8 +1188,8 @@ export default function Dashboard({
         ...(unverifiedNumbers.length > 0 ? { retryQuestion: question, retryAnalysis } : {}),
       };
       const nextChatMessages = isRetry
-        ? [...chatMessages, assistantMessage]
-        : [...chatMessages, { role: 'user', content: question }, assistantMessage];
+        ? [...chatMessages.filter((message) => !message.isError), assistantMessage]
+        : [...chatMessages.filter((message) => !message.isError), { role: 'user', content: question }, assistantMessage];
       setChatMessages(nextChatMessages);
       const chatAnalysisScope = getAnalysisScope(analysis);
       if (chatAnalysisScope) {
@@ -1201,17 +1205,11 @@ export default function Dashboard({
       }
     } catch (error) {
       console.error('Ask AI failed:', error);
-      if (routeStep !== 2) setChatError('Something went wrong, please retry');
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: 'Something went wrong, please retry',
-          isError: true,
-          retryQuestion: question,
-          retryAnalysis,
-        },
-      ]);
+      setChatAskError({
+        question,
+        analysis: retryAnalysis,
+        error: 'Something went wrong, please retry',
+      });
     } finally {
       chatRequestInFlightRef.current = false;
       setChatLoading(false);
@@ -1219,6 +1217,7 @@ export default function Dashboard({
   };
 
   const activeStep = routeStep;
+  const visibleChatMessages = chatMessages.filter((message) => !message.isError);
   const isRecommendationsStep = activeStep === 3;
   const hasAnalysis = Boolean(isValidAnalysis(analysisRaw) && insights);
   const recommendationsMarket = selectedMarket || analysisRaw?.market;
@@ -1543,7 +1542,7 @@ export default function Dashboard({
     setRecommendationStatusErrors({});
     setChatMessages([]);
     setChatInput('');
-    setChatError('');
+    setChatAskError(null);
     clearStoredUpload();
     clearStoredAnalysis();
     localStorage.setItem(ACTIVE_DATASET_REMOVED_KEY, '1');
@@ -2143,8 +2142,14 @@ export default function Dashboard({
     setExportError('');
     setRecommendations([]);
     setMarketIcpData(null);
-    setChatMessages(Array.isArray(entry.chatMessages) ? entry.chatMessages : []);
-    setChatError('');
+    const restoredChatMessages = Array.isArray(entry.chatMessages) ? entry.chatMessages : [];
+    const lastChatError = restoredChatMessages.filter((message) => message.isError).slice(-1)[0];
+    setChatMessages(restoredChatMessages.filter((message) => !message.isError));
+    setChatAskError(lastChatError ? {
+      question: lastChatError.retryQuestion || '',
+      analysis: lastChatError.retryAnalysis,
+      error: String(lastChatError.content || 'Something went wrong, please retry'),
+    } : null);
     storeAnalysis(analysis);
     onDatasetAvailabilityChange(true);
     setHistoryOpen(false);
@@ -2653,7 +2658,7 @@ export default function Dashboard({
                     </div>
 
                     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#FDFCFA] px-3.5 py-3">
-                      {chatMessages.length === 0 && !chatLoading && (
+                      {visibleChatMessages.length === 0 && !chatLoading && !chatAskError && (
                         <div className="rounded-lg border border-dashed border-[#E3E0D9] bg-white px-3.5 py-3 text-[12px] leading-5 text-[#686D67]">
                           {hasSelectedMarketAnalysis
                             ? `Ask AMIA about this analysis for ${selectedMarket}. Answers use the figures in your uploaded campaign data.`
@@ -2661,7 +2666,7 @@ export default function Dashboard({
                         </div>
                       )}
 
-                      {chatMessages.map((msg, index) => (
+                      {visibleChatMessages.map((msg, index) => (
                         <div
                           key={`${msg.role}-${index}`}
                           className={`max-w-[96%] rounded-lg px-3 py-2.5 text-[11px] leading-[1.55] ${
@@ -2685,7 +2690,7 @@ export default function Dashboard({
                           ) : (
                             <div className="whitespace-pre-wrap">{msg.content}</div>
                           )}
-                          {(msg.isError || msg.hasVerificationWarning) && msg.retryQuestion && (
+                          {msg.hasVerificationWarning && msg.retryQuestion && (
                             <button
                               type="button"
                               onClick={() => handleAskAi(msg.retryQuestion, msg.retryAnalysis, true)}
@@ -2698,7 +2703,19 @@ export default function Dashboard({
                         </div>
                       ))}
 
-                      {chatLoading && (
+                      {chatAskError ? (
+                        <div role="alert" className="rounded-lg border border-error/20 bg-error/5 px-3 py-2.5 text-[11px] leading-[1.55] text-error">
+                          <p>{chatAskError.error}</p>
+                          <button
+                            type="button"
+                            onClick={() => handleAskAi(chatAskError.question, chatAskError.analysis, true)}
+                            disabled={chatLoading || aiHealthStatus !== 'available' || !hasSelectedMarketAnalysis}
+                            className="mt-2 rounded-md border border-current px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      ) : chatLoading && (
                         <div role="status" className="rounded-lg border border-[#E8E5DF] bg-white px-3 py-2.5 text-[11px] text-[#686D67]">
                           AMIA is thinking…
                         </div>
@@ -2733,9 +2750,6 @@ export default function Dashboard({
                           </button>
                         ))}
                       </div>
-                      {chatError && activeStep !== 2 && !chatLoading && (
-                        <p role="alert" className="mb-2 text-[11px] text-error">{chatError}</p>
-                      )}
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
@@ -2878,7 +2892,7 @@ export default function Dashboard({
                   ),
                   recommendationStatuses: statuses,
                   recommendationsSavedAt: new Date().toISOString(),
-                  chatMessages,
+                  chatMessages: visibleChatMessages,
                 };
                 const fingerprint = getAnalysisDatasetFingerprint(historyEntry);
                 const existingEntry = analysisHistory.find((entry) =>
@@ -2915,10 +2929,12 @@ export default function Dashboard({
               }}
               chatOpen={recommendationsChatOpen}
               onChatOpenChange={onRecommendationsChatOpenChange}
-              chatMessages={chatMessages}
+              chatMessages={visibleChatMessages}
               chatInput={chatInput}
               chatLoading={chatLoading}
               chatError={chatError}
+              chatAskError={chatAskError}
+              onRetryAsk={() => chatAskError && handleAskAi(chatAskError.question, chatAskError.analysis, true)}
               onChatInputChange={setChatInput}
               onAskAi={(question) =>
                 handleAskAi(question, {
@@ -2948,15 +2964,17 @@ export default function Dashboard({
             setComparisonChatAnalysis(entry);
             setChatInput('');
             setChatMessages([]);
-            setChatError('');
+            setChatAskError(null);
             onRecommendationsChatOpenChange(true);
           }}
           chatOpen={recommendationsChatOpen}
           chatMarket={comparisonChatAnalysis?.market || ''}
-          chatMessages={chatMessages}
+          chatMessages={visibleChatMessages}
           chatInput={chatInput}
           chatLoading={chatLoading}
           chatError={chatError}
+          chatAskError={chatAskError}
+          onRetryAsk={() => chatAskError && handleAskAi(chatAskError.question, chatAskError.analysis, true)}
           onChatOpenChange={onRecommendationsChatOpenChange}
           onChatInputChange={setChatInput}
           onAskAi={() => handleAskAi(undefined, comparisonChatAnalysis?.analysis)}

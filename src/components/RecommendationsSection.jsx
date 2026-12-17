@@ -368,8 +368,10 @@ export default function RecommendationsSection({
   chatInput = '',
   chatLoading = false,
   chatError = '',
+  chatAskError = null,
   onChatInputChange = () => {},
   onAskAi = () => {},
+  onRetryAsk = () => {},
 }) {
   const [activeFilter, setActiveFilter] = useState('All');
   const [exportError, setExportError] = useState('');
@@ -1124,8 +1126,10 @@ export default function RecommendationsSection({
           chatInput={chatInput}
           chatLoading={chatLoading}
           chatError={chatError}
+          chatAskError={chatAskError}
           onChatInputChange={onChatInputChange}
           onAskAi={onAskAi}
+          onRetryAsk={onRetryAsk}
           onClose={() => onChatOpenChange(false)}
         />
       )}

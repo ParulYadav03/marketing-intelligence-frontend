@@ -6,8 +6,10 @@ export default function AmiaChatPanel({
   chatInput = '',
   chatLoading = false,
   chatError = '',
+  chatAskError = null,
   onChatInputChange = () => {},
   onAskAi = () => {},
+  onRetryAsk = () => {},
   onClose = () => {},
 }) {
   return (
@@ -72,12 +74,23 @@ export default function AmiaChatPanel({
             <p className="whitespace-pre-wrap">{String(message.content)}</p>
           </div>
         ))}
-        {chatLoading && (
+        {chatAskError ? (
+          <div role="alert" className="rounded-lg border border-[#F0D8D5] bg-[#FCF2F1] px-3 py-2.5 text-[11px] text-[#A33D36]">
+            <p>{chatAskError.error}</p>
+            <button
+              type="button"
+              onClick={onRetryAsk}
+              disabled={chatLoading || !chatAskError.question}
+              className="mt-2 rounded-md border border-current px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Retry
+            </button>
+          </div>
+        ) : chatLoading ? (
           <p role="status" className="rounded-lg bg-[#EFF5F0] px-3 py-2.5 text-[11px] text-[#686D67]">
             AMIA is thinking…
           </p>
-        )}
-        {chatError && !chatLoading && <p role="alert" className="text-[11px] text-error">{chatError}</p>}
+        ) : chatError ? <p role="alert" className="text-[11px] text-error">{chatError}</p> : null}
       </div>
 
       <div className="border-t border-[#E9E6E0] bg-white px-3 py-2.5">

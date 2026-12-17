@@ -251,22 +251,35 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
   it('shows a clean retry message after API failure and retries the same question', async () => {
     askQuestion
       .mockRejectedValueOnce(new Error('backend unavailable'))
+      .mockRejectedValueOnce(new Error('backend still unavailable'))
       .mockResolvedValueOnce({ answer: 'Search generated $3,500 in revenue.' });
     render(<App />);
     await screen.findByText('AI connected');
+    const panel = screen.getByRole('region', { name: 'Ask AMIA about China campaign performance' });
     fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
       target: { value: 'How much did Search generate?' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
 
     expect(await screen.findByText('Something went wrong, please retry')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(within(panel).getAllByText('Something went wrong, please retry')).toHaveLength(1);
+    expect(within(panel).getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
     expect(screen.queryByText('$999')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
+    await waitFor(() => expect(askQuestion).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(within(panel).getAllByText('Something went wrong, please retry')).toHaveLength(1);
+    expect(within(panel).getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
     expect(await screen.findByText('Search generated $3,500 in revenue.')).toBeTruthy();
-    expect(askQuestion).toHaveBeenCalledTimes(2);
+    expect(askQuestion).toHaveBeenCalledTimes(3);
     expect(askQuestion.mock.calls[0][0]).toBe(askQuestion.mock.calls[1][0]);
+    expect(askQuestion.mock.calls[1][0]).toBe(askQuestion.mock.calls[2][0]);
+    expect(within(panel).queryByText('Something went wrong, please retry')).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(within(panel).getAllByText('How much did Search generate?')).toHaveLength(1);
   });
 
   it('shows unverified numbers with a soft warning and a retry action', async () => {
@@ -451,6 +464,11 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
     expect((await screen.findByRole('status')).textContent).toContain('AMIA is thinking');
     expect(input.disabled).toBe(true);
     expect(screen.getByRole('button', { name: /Thinking/ }).disabled).toBe(true);
+    const suggestedQuestion = screen.getByRole('button', { name: /Which campaign needs attention/ });
+    expect(suggestedQuestion.disabled).toBe(true);
+    fireEvent.click(suggestedQuestion);
+    fireEvent.click(screen.getByRole('button', { name: /Thinking/ }));
+    expect(askQuestion).toHaveBeenCalledTimes(1);
 
     fireEvent.change(input, { target: { value: 'Second question?' } });
     expect(askQuestion).toHaveBeenCalledTimes(1);
