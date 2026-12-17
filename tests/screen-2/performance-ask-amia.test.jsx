@@ -288,7 +288,7 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
 
     expect(await screen.findByText('Revenue 999999 (fake).')).toBeTruthy();
     expect(warning).toHaveBeenCalledWith(
-      'Ask AMIA answer contains numbers not found in the supplied analysis.',
+      'Ask AMIA answer contains numeric claims with unverified attribution.',
       expect.objectContaining({
         numbers: [expect.objectContaining({ token: '999999', value: 999999 })],
       }),
@@ -333,7 +333,7 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
       weeklyTrend: [],
     });
     seedScreen2({ analysis, csv: '' });
-    askQuestion.mockResolvedValue({ answer: 'The campaign used $2,500 spend.' });
+    askQuestion.mockResolvedValue({ answer: 'Total spend was $2,500.' });
     render(<App />);
     await screen.findByText('AI connected');
     fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
@@ -341,7 +341,80 @@ describe('Screen 2 - Performance Insights & Ask AMIA', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
 
-    expect(await screen.findByText('The campaign used $2,500 spend.')).toBeTruthy();
+    expect(await screen.findByText('Total spend was $2,500.')).toBeTruthy();
+    expect(screen.queryByText('Numbers could not be fully verified')).toBeNull();
+  });
+
+  it('flags campaign spend when the number only matches the overall KPI', async () => {
+    const analysis = analysisFor('China', {
+      kpis: { total_spend: 300, total_revenue: 750, roi: 150, conversions: 10 },
+      channel_breakdown: [
+        { channel: 'Social', spend: 200, revenue: 250, conversions: 4, roi: 25 },
+      ],
+      campaign_breakdown: [
+        {
+          campaign: 'Gift Set Retargeting',
+          channel: 'Social',
+          spend: 200,
+          revenue: 250,
+          conversions: 4,
+          roi: 25,
+        },
+      ],
+      weeklyTrend: [],
+    });
+    seedScreen2({ analysis, csv: '' });
+    askQuestion.mockResolvedValue({
+      answer: 'Gift Set Retargeting spent $300.',
+    });
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<App />);
+    await screen.findByText('AI connected');
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
+      target: { value: 'How much did Gift Set Retargeting spend?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+
+    expect(await screen.findByText('Gift Set Retargeting spent $300.')).toBeTruthy();
+    expect(await screen.findByText('Numbers could not be fully verified')).toBeTruthy();
+    expect(warning).toHaveBeenCalledWith(
+      'Ask AMIA answer contains numeric claims with unverified attribution.',
+      expect.objectContaining({
+        numbers: [expect.objectContaining({ token: '300', value: 300, entity: 'Gift Set Retargeting', field: 'spend' })],
+      }),
+    );
+  });
+
+  it('accepts a campaign figure and a separate matching overall KPI', async () => {
+    const analysis = analysisFor('China', {
+      kpis: { total_spend: 300, total_revenue: 750, roi: 150, conversions: 10 },
+      channel_breakdown: [
+        { channel: 'Social', spend: 200, revenue: 250, conversions: 4, roi: 25 },
+      ],
+      campaign_breakdown: [
+        {
+          campaign: 'Gift Set Retargeting',
+          channel: 'Social',
+          spend: 200,
+          revenue: 250,
+          conversions: 4,
+          roi: 25,
+        },
+      ],
+      weeklyTrend: [],
+    });
+    seedScreen2({ analysis, csv: '' });
+    askQuestion.mockResolvedValue({
+      answer: 'Gift Set Retargeting spent $200. Total spend is $300.',
+    });
+    render(<App />);
+    await screen.findByText('AI connected');
+    fireEvent.change(screen.getByPlaceholderText(/Ask AMIA about this analysis/), {
+      target: { value: 'Compare campaign and total spend.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Message' }));
+
+    expect(await screen.findByText('Gift Set Retargeting spent $200. Total spend is $300.')).toBeTruthy();
     expect(screen.queryByText('Numbers could not be fully verified')).toBeNull();
   });
 

@@ -461,6 +461,43 @@ describe('Screen 3 - Strategic Recommendations & Strategy Tool', () => {
     expect(getRecommendations).toHaveBeenCalledTimes(2);
   });
 
+  it('retries a failed ICP request with the same market analysis', async () => {
+    generateMarketIcpProfile
+      .mockRejectedValueOnce(new Error('ICP generation failed, please retry'))
+      .mockImplementationOnce(async ({ market, analysis }) => ({
+        success: true,
+        status: 'generated',
+        market,
+        who: {
+          age_band: 'Not available in provided data',
+          motivation: 'Not available in provided data',
+          occasion: 'Not available in provided data',
+          evidence: 'Based on: Search',
+        },
+        behaviour: 'Not available in provided data',
+        best_channels: [{ channel: 'Search', why: 'Not available in provided data' }],
+        what_not_to_do: [
+          'Not available in provided data',
+          'Not available in provided data',
+          'Not available in provided data',
+        ],
+        sourceAnalysisId: analysis.client_analysis_id,
+      }));
+    render(<App />);
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'ICP generation failed, please retry',
+    );
+    const retry = screen.getByRole('button', { name: 'Retry ICP' });
+    fireEvent.click(retry);
+
+    expect(await screen.findByRole('heading', { name: 'Best Channels' })).toBeTruthy();
+    expect(generateMarketIcpProfile).toHaveBeenCalledTimes(2);
+    expect(generateMarketIcpProfile.mock.calls[0][0]).toEqual(
+      generateMarketIcpProfile.mock.calls[1][0],
+    );
+  });
+
   it('saves decisions once, redirects to history, and retains the saved indicator on return', async () => {
     render(<App />);
     const card = (await screen.findAllByTestId('recommendation-card'))[0];

@@ -345,6 +345,7 @@ export default function RecommendationsSection({
   marketIcpData = null,
   marketIcpLoading = false,
   marketIcpError = '',
+  onRetryMarketIcp = () => {},
   simulatorData = null,
   kpis = {},
   historySaved: historySavedProp = false,
@@ -957,14 +958,28 @@ export default function RecommendationsSection({
                   Market ICP (Ideal Customer Profile)
                 </h3>
               </div>
-              {marketIcpLoading ? (
+              {marketIcpLoading && marketIcpData ? (
+                <div role="status" className="mt-2 text-[10px] text-[#726342]">
+                  Refreshing the {market} customer profile…
+                </div>
+              ) : null}
+              {marketIcpError ? (
+                <div role="alert" className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#E8C9C5] bg-[#FFF4F2] px-3 py-2.5 text-[10px] leading-4 text-[#8F3E35]">
+                  <span>Could not load the market ICP: {marketIcpError}</span>
+                  <button
+                    type="button"
+                    onClick={onRetryMarketIcp}
+                    disabled={marketIcpLoading}
+                    className="shrink-0 rounded-md border border-[#D9A49E] px-2 py-1 font-semibold hover:bg-white disabled:opacity-60"
+                  >
+                    Retry ICP
+                  </button>
+                </div>
+              ) : null}
+              {marketIcpLoading && !marketIcpData ? (
                 <div role="status" className="mt-2 flex items-center gap-2 rounded-lg bg-[#F7F4EC] px-3 py-2.5 text-[10px] text-[#726342]">
                   <Sparkles size={14} className="animate-pulse" />
                   Generating the {market} customer profile…
-                </div>
-              ) : marketIcpError ? (
-                <div role="alert" className="mt-2 rounded-lg border border-[#E8C9C5] bg-[#FFF4F2] px-3 py-2.5 text-[10px] leading-4 text-[#8F3E35]">
-                  Could not load the market ICP: {marketIcpError}
                 </div>
               ) : marketIcpData?.status === 'insufficient_data' ? (
                 <div role="status" className="mt-2 rounded-lg border border-dashed border-[#E8DDBF] bg-[#FBF8F0] px-3 py-2.5 text-[10px] leading-4 text-[#6A5A39]">
@@ -1038,8 +1053,8 @@ export default function RecommendationsSection({
                       <h4 className="text-[9px] font-semibold uppercase tracking-wide text-[#735B31]">What Not to Do</h4>
                     </div>
                     <div className="space-y-1">
-                      {luxuryGuardrails.map((action) => (
-                        <div key={action} className="flex items-center gap-2 text-[9px] leading-3.5 text-[#5D533F]">
+                      {luxuryGuardrails.map((action, index) => (
+                        <div key={`${index}-${action}`} className="flex items-center gap-2 text-[9px] leading-3.5 text-[#5D533F]">
                           <TriangleAlert size={11} className="shrink-0 text-[#AE8D52]" />
                           <span>{action}</span>
                         </div>
@@ -1047,11 +1062,11 @@ export default function RecommendationsSection({
                     </div>
                   </article>
                 </div>
-              ) : (
+              ) : !marketIcpLoading && !marketIcpError ? (
                 <div role="status" className="mt-2 rounded-lg border border-dashed border-[#E8DDBF] bg-[#FBF8F0] px-3 py-2.5 text-[10px] text-[#6A5A39]">
                   No ICP profile is loaded for this market.
                 </div>
-              )}
+              ) : null}
             </section>
 
             <section aria-labelledby="budget-simulator-heading" className="pt-3">

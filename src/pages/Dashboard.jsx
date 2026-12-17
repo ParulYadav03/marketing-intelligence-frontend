@@ -478,47 +478,183 @@ function validateMarketIcpResponse(payload) {
   return payload;
 }
 
-function getNumericTokens(value) {
-  const withoutListMarkers = String(value).replace(/(^|\n)\s*\d+[.)]\s+/g, '$1');
-  const normalized = withoutListMarkers.replace(/[¥$£€,％%]/g, '');
-  return normalized.match(/[-+]?(?:\d+\.?\d*|\.\d+)/g) || [];
+const evidenceFieldAliases = {
+  spend: ['spend', 'totalspend', 'investment', 'cost'],
+  revenue: ['revenue', 'totalrevenue', 'sales'],
+  roi: ['roi', 'returnoninvestment'],
+  conversions: ['conversion', 'conversions', 'totalconversions', 'orders'],
+  clicks: ['click', 'clicks', 'totalclicks'],
+  impressions: ['impression', 'impressions', 'totalimpressions'],
+  ctr: ['ctr', 'clickthroughrate'],
+  cpc: ['cpc', 'costperclick'],
+  costPerConversion: ['costperconversion', 'costperacquisition', 'cpa'],
+};
+
+const evidenceMetricPatterns = [
+  [/\bcost\s+per\s+(?:conversion|acquisition)\b|\bcpa\b/i, 'costPerConversion'],
+  [/\bcost\s+per\s+click\b|\bcpc\b/i, 'cpc'],
+  [/\bclick[\s-]*through\s+rate\b|\bctr\b/i, 'ctr'],
+  [/\breturn\s+on\s+investment\b|\broi\b/i, 'roi'],
+  [/\b(?:spend|spent|spending|investment|costs?)\b/i, 'spend'],
+  [/\b(?:revenue|sales|returned)\b/i, 'revenue'],
+  [/\b(?:conversions?|orders?)\b/i, 'conversions'],
+  [/\bclicks?\b/i, 'clicks'],
+  [/\bimpressions?\b/i, 'impressions'],
+];
+
+function normalizeEvidenceKey(value) {
+  return String(value).toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function addNumericEvidence(value, allowedNumbers) {
-  if (typeof value === 'number') {
-    if (Number.isFinite(value)) allowedNumbers.add(String(value));
-    return;
-  }
-  if (typeof value === 'string') {
-    getNumericTokens(value).forEach((token) => {
-      const number = Number(token);
-      if (Number.isFinite(number)) allowedNumbers.add(String(number));
-    });
-    return;
-  }
-  if (Array.isArray(value)) {
-    value.forEach((item) => addNumericEvidence(item, allowedNumbers));
-    return;
-  }
-  if (value && typeof value === 'object') {
-    Object.values(value).forEach((item) => addNumericEvidence(item, allowedNumbers));
-  }
+function getEvidenceFields(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return {};
+  const aliases = new Map(
+    Object.entries(evidenceFieldAliases).flatMap(([field, names]) =>
+      names.map((name) => [name, field]),
+    ),
+  );
+  return Object.entries(record).reduce((fields, [key, value]) => {
+    const field = aliases.get(normalizeEvidenceKey(key));
+    const number = numericOrNull(value);
+    if (field && number !== null && fields[field] === undefined) fields[field] = number;
+    return fields;
+  }, {});
+}
+
+function collectEvidenceRecords(evidence) {
+  const totals = [];
+  const entities = [];
+  const arrayTypes = new Map([
+    ['campaignbreakdown', 'campaign'],
+    ['campaigns', 'campaign'],
+    ['topcampaigns', 'campaign'],
+    ['campaigndata', 'campaign'],
+    ['channelbreakdown', 'channel'],
+    ['channels', 'channel'],
+    ['channeldata', 'channel'],
+  ]);
+
+  const visit = (value, key = '') => {
+    if (Array.isArray(value)) {
+      const entityType = arrayTypes.get(normalizeEvidenceKey(key));
+      if (entityType) {
+        value.forEach((record) => {
+          if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+          const names = entityType === 'campaign'
+            ? [record.campaign, record.campaign_name, record.campaignName, record.name]
+            : [record.channel, record.name];
+          const name = names.find((candidate) => typeof candidate === 'string' && candidate.trim());
+          const fields = getEvidenceFields(record);
+          if (name && Object.keys(fields).length) {
+            entities.push({ type: entityType, name: name.trim(), fields });
+          }
+        });
+      }
+      value.forEach((item) => visit(item));
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+
+    if (normalizeEvidenceKey(key) === 'kpis') {
+      const fields = getEvidenceFields(value);
+      if (Object.keys(fields).length) totals.push(fields);
+    }
+    if (typeof value.market === 'string' && value.kpis) {
+      const fields = getEvidenceFields(value.kpis);
+      if (Object.keys(fields).length) {
+        entities.push({ type: 'market', name: value.market, fields });
+      }
+    }
+    Object.entries(value).forEach(([childKey, child]) => visit(child, childKey));
+  };
+
+  visit(evidence);
+  return { totals, entities };
+}
+
+function getMetricNearNumber(sentence, start, end) {
+  const left = Math.max(0, start - 60);
+  const right = Math.min(sentence.length, end + 60);
+  const context = sentence.slice(left, right);
+  const matches = [];
+  evidenceMetricPatterns.forEach(([pattern, field]) => {
+    for (const match of context.matchAll(new RegExp(pattern.source, pattern.flags + (pattern.flags.includes('g') ? '' : 'g')))) {
+      const matchStart = left + match.index;
+      const matchEnd = matchStart + match[0].length;
+      const distance = Math.max(start - matchEnd, matchStart - end, 0);
+      matches.push({ distance, field });
+    }
+  });
+  return matches.sort((a, b) => a.distance - b.distance)[0]?.field || null;
+}
+
+function numberMatchesEvidence(value, expected) {
+  return value === expected || (
+    expected !== 0 &&
+    Math.abs(value - expected) <= Math.abs(expected) * 0.005
+  );
 }
 
 function getUngroundedNumbers(answer, evidence) {
-  const allowedNumbers = new Set();
-  addNumericEvidence(evidence, allowedNumbers);
-  const expectedNumbers = [...allowedNumbers].map(Number).filter(Number.isFinite);
-  return getNumericTokens(answer).reduce((mismatches, token) => {
-    const number = Number(token);
-    const isGrounded = Number.isFinite(number) && expectedNumbers.some((expected) => {
-      if (number === expected) return true;
-      if (expected === 0) return false;
-      return Math.abs(number - expected) <= Math.abs(expected) * 0.005;
-    });
-    if (!isGrounded) mismatches.push({ token, value: number });
-    return mismatches;
-  }, []);
+  const { totals, entities } = collectEvidenceRecords(evidence);
+  const withoutSourcePaths = String(answer).replace(
+    /\b(?:campaign_breakdown|channel_breakdown|daily_trend|kpis)\s*\[\s*\d+\s*\](?:\.[A-Za-z_]\w*)?/gi,
+    '',
+  );
+  const withoutListMarkers = withoutSourcePaths.replace(/(^|\n)\s*\d+[.)]\s+/g, '$1');
+  const sentences = withoutListMarkers.split(/(?<=[.!?;])\s+|\n+/);
+  const mismatches = [];
+
+  sentences.forEach((sentence) => {
+    const normalized = sentence.replace(/[¥$£€,％%]/g, '');
+    const numberPattern = /[-+]?(?:\d+(?:\.\d+)?|\.\d+)/g;
+    for (const match of normalized.matchAll(numberPattern)) {
+      const token = match[0];
+      const value = Number(token);
+      const listMarker = normalized.match(/^\s*\d+[.)]\s+/);
+      if (listMarker && match.index < listMarker[0].length) continue;
+
+      const matchingEntities = [];
+      entities.forEach((entity) => {
+        let position = sentence.toLowerCase().indexOf(entity.name.toLowerCase());
+        while (position !== -1) {
+          const end = position + entity.name.length;
+          if (position <= match.index && match.index < end) break;
+          matchingEntities.push({
+            ...entity,
+            distance: Math.max(match.index - end, position - (match.index + token.length), 0),
+            position,
+          });
+          position = sentence.toLowerCase().indexOf(entity.name.toLowerCase(), position + 1);
+        }
+      });
+      const entity = matchingEntities.sort((a, b) => a.distance - b.distance)[0];
+      const field = getMetricNearNumber(sentence, match.index, match.index + token.length);
+
+      if (entity) {
+        if (!field || !numberMatchesEvidence(value, entity.fields[field])) {
+          mismatches.push({ token, value, entity: entity.name, entityType: entity.type, field });
+        }
+        continue;
+      }
+
+      if (/\b(?:campaign|channel)\b/i.test(sentence)) {
+        mismatches.push({
+          token,
+          value,
+          entity: 'unspecified campaign or channel',
+          field,
+        });
+        continue;
+      }
+      if (!field || !totals.some((record) =>
+        record[field] !== undefined && numberMatchesEvidence(value, record[field]),
+      )) {
+        mismatches.push({ token, value, entity: 'analysis total', field });
+      }
+    }
+  });
+  return mismatches;
 }
 
 async function generateComparisonSynthesis(entries) {
@@ -779,6 +915,8 @@ export default function Dashboard({
   const [recommendations, setRecommendations] = useState([]);
   const [marketIcpData, setMarketIcpData] = useState(null);
   const [marketIcpError, setMarketIcpError] = useState('');
+  const marketIcpRequestRef = useRef(null);
+  const marketIcpRequestVersionRef = useRef(0);
   const [restoring, setRestoring] = useState(false);
 
   const handleAskAi = async (questionOverride, analysisOverride, isRetry = false) => {
@@ -877,7 +1015,7 @@ export default function Dashboard({
         ? getUngroundedNumbers(answer, numericEvidence)
         : [];
       if (unverifiedNumbers.length > 0) {
-        console.warn('Ask AMIA answer contains numbers not found in the supplied analysis.', {
+        console.warn('Ask AMIA answer contains numeric claims with unverified attribution.', {
           numbers: unverifiedNumbers,
         });
       }
@@ -941,6 +1079,30 @@ export default function Dashboard({
     : savedMarketAnalysis?.analysis || null;
   const hasSelectedMarketAnalysis = Boolean(isValidAnalysis(selectedMarketAnalysis));
   const uploadNotice = selectedFile ? '' : datasetNotice || location.state?.notice || '';
+
+  const retryMarketIcp = async () => {
+    const request = marketIcpRequestRef.current;
+    if (!request || loadingMarketIcp) return;
+
+    const requestVersion = ++marketIcpRequestVersionRef.current;
+    setLoadingMarketIcp(true);
+    setMarketIcpError('');
+    try {
+      const result = await generateMarketIcpProfile(request);
+      if (requestVersion === marketIcpRequestVersionRef.current) {
+        setMarketIcpData(validateMarketIcpResponse(result));
+      }
+    } catch (error) {
+      console.error('Market ICP retry error:', error);
+      if (requestVersion === marketIcpRequestVersionRef.current) {
+        setMarketIcpError(error.message || 'ICP generation failed, please retry.');
+      }
+    } finally {
+      if (requestVersion === marketIcpRequestVersionRef.current) {
+        setLoadingMarketIcp(false);
+      }
+    }
+  };
 
   useEffect(() => {
     if (activeStep !== 2) return undefined;
@@ -1077,6 +1239,10 @@ export default function Dashboard({
       return undefined;
     }
 
+    const icpRequest = { analysis: insightsForRecs, market: requestMarket };
+    marketIcpRequestRef.current = icpRequest;
+    const icpRequestVersion = ++marketIcpRequestVersionRef.current;
+
     const load = () => {
       setLoadingRecommendations(true);
       setLoadingMarketIcp(true);
@@ -1113,13 +1279,19 @@ export default function Dashboard({
 
       const loadMarketIcp = async () => {
         try {
-          const result = await generateMarketIcpProfile({ analysis: insightsForRecs, market: requestMarket });
-          if (!cancelled) setMarketIcpData(validateMarketIcpResponse(result));
+          const result = await generateMarketIcpProfile(icpRequest);
+          if (!cancelled && icpRequestVersion === marketIcpRequestVersionRef.current) {
+            setMarketIcpData(validateMarketIcpResponse(result));
+          }
         } catch (error) {
           console.error('Market ICP load error:', error);
-          if (!cancelled) setMarketIcpError(error.message || 'Could not load the market ICP. Please try again.');
+          if (!cancelled && icpRequestVersion === marketIcpRequestVersionRef.current) {
+            setMarketIcpError(error.message || 'ICP generation failed, please retry.');
+          }
         } finally {
-          if (!cancelled) setLoadingMarketIcp(false);
+          if (!cancelled && icpRequestVersion === marketIcpRequestVersionRef.current) {
+            setLoadingMarketIcp(false);
+          }
         }
       };
 
@@ -1130,6 +1302,9 @@ export default function Dashboard({
     load();
     return () => {
       cancelled = true;
+      if (icpRequestVersion === marketIcpRequestVersionRef.current) {
+        marketIcpRequestVersionRef.current += 1;
+      }
     };
   }, [
     activeStep,
@@ -2523,6 +2698,7 @@ export default function Dashboard({
               marketIcpData={marketIcpData}
               marketIcpLoading={loadingMarketIcp}
               marketIcpError={marketIcpError}
+              onRetryMarketIcp={retryMarketIcp}
               channelData={simulatorInsights?.channelData || []}
               campaignData={simulatorInsights?.campaignData || []}
               simulatorData={simulatorData}
